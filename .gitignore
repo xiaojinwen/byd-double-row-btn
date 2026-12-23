@@ -2,3 +2,4 @@
 *.bak
 *.log
 __pycache__/
+dist/
