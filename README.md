@@ -63,3 +63,7 @@ python3 scripts/build_patch.py <原版 libapp.so> <输出 libapp.so>
 - `module/action.sh`：KernelSU 手动执行脚本，生成诊断日志
 - `module/uninstall.sh`：卸载时恢复原版 libapp.so
 - `scripts/build_patch.py`：补丁生成脚本
+
+## 开源协议
+
+本项目采用 **MIT-NC（MIT Non-Commercial）协议**：允许自由使用、复制、修改、合并、发布和分发（包括再许可），但**不得用于商业目的**；再分发时须保留版权声明与本协议声明。完整条款见 [LICENSE](LICENSE)。
