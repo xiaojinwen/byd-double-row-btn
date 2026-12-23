@@ -24,6 +24,11 @@
 SHA256 `71b1c11804c323a0977148946432c7467ceaa003b47083e3a805dce65d8c9129`。
 补丁后 SHA256 `41f8985c9ec43d87262de27f573828914ee8c0b07c241e25d0d5a96336d03a72`。
 
+## 下载
+
+- 夸克网盘：<https://pan.quark.cn/s/b0e3cb567e5e>
+- 模块 zip 不随仓库分发，也可自行用 `module/` 目录里的文件打包。
+
 ## 安装（KernelSU / Magisk）
 
 1. 在 KernelSU 或 Magisk 的模块页面选择“从本地安装”；
