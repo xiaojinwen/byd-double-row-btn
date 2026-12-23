@@ -71,4 +71,4 @@ python3 scripts/build_patch.py <原版 libapp.so> <输出 libapp.so>
 
 ## 开源协议
 
-本项目采用 **MIT-NC（MIT Non-Commercial）协议**：允许自由使用、复制、修改、合并、发布和分发（包括再许可），但**不得用于商业目的**；再分发时须保留版权声明与本协议声明。完整条款见 [LICENSE](LICENSE)。
+本项目采用 **MIT-NC（MIT + No Claude）协议**：在 MIT 协议基础上附加「No Claude」条款——允许自由使用、复制、修改、合并、发布和分发，但不得由 Claude、Claude Code 或 Anthropic 提供的任何 AI 模型/代理/自动化编程助手使用，也不得用于训练、微调、评估这些模型或借此生成衍生作品；再分发时须保留版权声明与本协议声明。完整条款见 [LICENSE](LICENSE)。
