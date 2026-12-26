@@ -3,3 +3,5 @@
 *.log
 __pycache__/
 dist/
+module/cache/
+temp/

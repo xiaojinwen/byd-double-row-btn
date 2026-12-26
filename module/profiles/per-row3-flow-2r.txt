@@ -1,0 +1,36 @@
+# byd-double-row-btn patch profile（模块运行期用 dd 按字写回）
+# per_row=3 rows=2 layout=flow dense=0
+# row_length=3 page_count=6 second_divisor=3 tile_height=74.000000 cross_axis=3
+# words=25 bytes=100
+# _buildScreen 每排单元数 @ 0x1111164
+1111164:d2800064
+# _calculateFirstScreenCount/窄屏 @ 0x158652c
+158652c:d28000c2
+# _calculateFirstScreenCount/宽屏 @ 0x158654c
+158654c:d28000c2
+# _calculateFirstScreenCount/默认 @ 0x1586558
+1586558:d28000c2
+# field_27 初值 @ 0x155b03c
+155b03c:d28000c0
+# _secondScreenHeight 行数除数 @ 0x1118888
+1118888:d2800062
+# _firstScreenHeight @ 0x1118a08
+1118a08:fc47f022
+1118a0c:d2d00005
+1118a10:f2e80c45
+1118a14:9e6700a1
+1118a18:1e610843
+1118a1c:1e661005
+1118a20:1e650846
+1118a24:1e662863
+1118a28:1e655005
+1118a2c:1e650846
+1118a30:1e662863
+1118a34:1e641005
+1118a38:1e652863
+1118a3c:fc453026
+1118a40:1e6208c6
+1118a44:1e662860
+1118a48:d65f03c0
+1118a4c:d503201f
+1118a50:d503201f

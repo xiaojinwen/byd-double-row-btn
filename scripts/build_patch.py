@@ -1,95 +1,168 @@
 #!/usr/bin/env python3
-"""Patch BYD App 9.19.0 (com.byd.aeri.caranywhere) Flutter libapp.so for a double-row quick control grid.
+"""给 BYD App 9.19.0 的 Flutter `libapp.so` 打「车控按钮布局」补丁。
 
-Usage:
-    python3 build_patch.py <input libapp.so> <output libapp.so>
+用法::
 
-Expected input: arm64-v8a libapp.so from BYD App 9.19.0 (versionCode 590),
-size 25887664 bytes, sha256 71b1c11804c323a0977148946432c7467ceaa003b47083e3a805dce65d8c9129.
+    # 默认：双排、每排 4 个（等价于 v1.3 的行为）
+    python3 build_patch.py <原版 libapp.so> <输出 libapp.so>
+
+    # 每排 5 个，并把 cell 主尺寸也缩到 0.75
+    python3 build_patch.py in.so out.so --per-row 5 --dense-cells
+
+    # 只看补丁计划，不写文件
+    python3 build_patch.py in.so out.so --per-row 3 --dry-run
+
+    # 不读原版 .so，只生成模块用的 profile
+    python3 build_patch.py --print-profile --per-row 5 --layout slot
+
+    # 打印「还原成原版」的 profile
+    python3 build_patch.py --print-revert
+
+参数说明见 `--help`。输入必须是 BYD App 9.19.0 的 arm64 libapp.so
+（大小 25887664，sha256 71b1c118...）。
 """
-import hashlib
-import struct
+from __future__ import annotations
+
+import argparse
 import sys
+from pathlib import Path
 
-EXPECTED_SHA256 = "71b1c11804c323a0977148946432c7467ceaa003b47083e3a805dce65d8c9129"
-EXPECTED_SIZE = 25887664
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+from bydpatch import (  # noqa: E402
+    EXPECTED_SHA256,
+    PatchConfig,
+    PatchError,
+    build_revert_plan,
+    patch_bytes,
+    render_profile,
+    render_revert,
+    report,
+    sha256,
+)
+from bydpatch.config import LAYOUTS, PER_ROW_CHOICES  # noqa: E402
+from bydpatch.plan import build_plan  # noqa: E402
 
 
-def bl_enc(addr: int, target: int) -> int:
-    off = (target - addr) >> 2
-    assert -0x2000000 <= off < 0x2000000
-    return 0x94000000 | (off & 0x03FFFFFF)
+def make_config(args: argparse.Namespace) -> PatchConfig:
+    extra = {}
+    for spec in args.extra_site or []:
+        try:
+            addr_s, word_s = spec.split("=", 1)
+            extra[int(addr_s, 16)] = int(word_s, 16)
+        except ValueError:
+            raise SystemExit("--extra-site 需要 ADDR=WORD 的十六进制写法，收到 %r" % spec)
+    return PatchConfig(
+        per_row=args.per_row,
+        rows=args.rows,
+        layout=args.layout,
+        row_length=args.row_length,
+        page_count=args.page_count,
+        second_divisor=args.second_divisor,
+        tile_height=args.tile_height,
+        cross_axis=args.cross_axis,
+        cross_axis_site=int(args.cross_axis_site, 16) if args.cross_axis_site else None,
+        dense_cells=args.dense_cells,
+        dense_tile=args.dense_tile,
+        compact=args.compact,
+        align_start=args.align_start,
+        row_spacing=args.row_spacing,
+        icon_gap=args.icon_gap,
+        extra_sites=extra,
+    )
 
 
-def main() -> int:
-    if len(sys.argv) != 3:
-        print(__doc__)
+def build_parser() -> argparse.ArgumentParser:
+    p = argparse.ArgumentParser(
+        description="BYD 车控按钮布局补丁生成器",
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+        epilog=__doc__,
+    )
+    p.add_argument("input", nargs="?", help="原版 libapp.so")
+    p.add_argument("output", nargs="?", help="输出的 libapp.so")
+    # 主要开关
+    p.add_argument("--per-row", type=int, default=4, choices=PER_ROW_CHOICES,
+                   help="每排车控按钮数，默认 4")
+    p.add_argument("--rows", type=int, default=2, choices=(1, 2, 3),
+                   help="排数，默认 2（双排）")
+    p.add_argument("--layout", default="slot", choices=LAYOUTS,
+                   help="slot=占位（槽位固定，少一个不挤动别人，默认）/ flow=顺排")
+    # 细粒度覆盖（默认自动推导，一般不用动）
+    p.add_argument("--row-length", type=int, default=None, help="覆盖每排单元数")
+    p.add_argument("--page-count", type=int, default=None, help="覆盖每页容量")
+    p.add_argument("--second-divisor", type=int, default=None, help="覆盖第二屏行数除数")
+    p.add_argument("--tile-height", type=float, default=None, help="覆盖单个按钮高度（原厂 74.0）")
+    p.add_argument("--cross-axis", type=int, default=None, help="覆盖列数（决定按钮宽度）")
+    p.add_argument("--cross-axis-site", default=None,
+                   help="列数额外补丁点地址（十六进制，需自行逆向确认）")
+    p.add_argument("--dense-cells", action="store_true",
+                   help="把 cell 主尺寸也缩小（列数变了但 cell 尺寸不变时用这个）")
+    p.add_argument("--dense-tile", type=float, default=55.686,
+                   help="按钮边长用池里哪个 double（50/52/54/55/55.686/56/58/60，默认 52）")
+    p.add_argument("--align-start", action="store_true", help="不满一行时靠左（原厂 spaceBetween）")
+    p.add_argument("--compact", action="store_true",
+                   help="紧凑布局：不满一行靠左 + 缩小按钮间距(8)和图标文字间隔(4)")
+    p.add_argument("--row-spacing", type=float, default=8.0, help="按钮间距，原厂 16")
+    p.add_argument("--icon-gap", type=float, default=4.0, help="图标与文字间隔，原厂 6")
+    p.add_argument("--extra-site", action="append", metavar="ADDR=WORD",
+                   help="附加补丁点，可重复：--extra-site 0x1a2b3c=0xd2800084")
+    # 输出控制
+    p.add_argument("--profile-out", default=None, help="把 profile 文本写到这个路径")
+    p.add_argument("--print-profile", action="store_true", help="只打印 profile 到 stdout")
+    p.add_argument("--print-revert", action="store_true",
+                   help="打印「还原成原版」的 profile（把补丁版就地退回原厂字节）")
+    p.add_argument("--dry-run", action="store_true", help="只出报告，不写输出文件")
+    p.add_argument("--relaxed", action="store_true",
+                   help="跳过整文件 SHA256 校验（仍逐点校验原厂指令字）")
+    return p
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = build_parser().parse_args(argv)
+
+    if args.print_revert:
+        sys.stdout.write(render_revert(build_revert_plan()))
+        return 0
+
+    cfg = make_config(args)
+    plan = build_plan(cfg)
+
+    if args.print_profile:
+        sys.stdout.write(render_profile(plan, cfg))
+        return 0
+
+    if not args.input:
+        print("缺少输入文件；如果只想生成 profile 请加 --print-profile", file=sys.stderr)
         return 2
-    src, dst = sys.argv[1], sys.argv[2]
-    data = bytearray(open(src, "rb").read())
-    if len(data) != EXPECTED_SIZE:
-        raise SystemExit("unexpected size: %d" % len(data))
-    sha = hashlib.sha256(data).hexdigest()
-    if sha != EXPECTED_SHA256:
-        raise SystemExit("unexpected sha256: %s" % sha)
-    orig = bytes(data)
 
-    def put(addr: int, words, expect=None, note: str = ""):
-        assert addr % 4 == 0
-        for i, w in enumerate(words):
-            a = addr + 4 * i
-            old = struct.unpack_from("<I", data, a)[0]
-            if expect is not None:
-                assert old == expect[i], "mismatch at %x: %08x != %08x" % (
-                    a, old, expect[i])
-            struct.pack_into("<I", data, a, w & 0xFFFFFFFF)
-            print("%x: %08x -> %08x  %s" % (a, old, w & 0xFFFFFFFF, note))
+    src = Path(args.input)
+    original = src.read_bytes()
+    image_sha = sha256(original)
+    try:
+        patched, plan, results = patch_bytes(original, cfg, strict=not args.relaxed)
+    except PatchError as exc:
+        print("补丁失败：%s" % exc, file=sys.stderr)
+        return 1
 
-    # _firstScreenHeight (0x1118a08, 0x4c bytes): always return two-row height
-    # 2*74*scale + 16*scale + 13*scale + 8 + field_53*scale
-    fsh = [
-        0x9140DF71,  # add x17, x27, #0x37, lsl #12
-        0xFD47F221,  # ldr d1, [x17, #0xfe0]      ; 74.0
-        0xFC47F022,  # ldur d2, [x1, #0x7f]       ; scale
-        0x1E610843,  # fmul d3, d2, d1
-        0x1E632864,  # fadd d4, d3, d3
-        0x1E661005,  # fmov d5, #16
-        0x1E650846,  # fmul d6, d2, d5
-        0x1E662884,  # fadd d4, d4, d6
-        0x1E655005,  # fmov d5, #13
-        0x1E650846,  # fmul d6, d2, d5
-        0x1E662884,  # fadd d4, d4, d6
-        0x1E641005,  # fmov d5, #8
-        0x1E652884,  # fadd d4, d4, d5
-        0xFC453026,  # ldur d6, [x1, #0x53]
-        0x1E6208C6,  # fmul d6, d6, d2
-        0x1E662880,  # fadd d0, d4, d6
-        0xD65F03C0,  # ret
-        0xD503201F,  # nop
-        0xD503201F,  # nop
-    ]
-    old_fsh = list(struct.unpack_from("<19I", orig, 0x1118A08))
-    put(0x1118A08, fsh, expect=old_fsh, note="_firstScreenHeight two rows")
+    out_sha = sha256(patched)
+    print(report(cfg, plan, results, image_sha, out_sha))
 
-    # _calculateFirstScreenCount: always 8 items per page (was 3/6/4)
-    for addr, oldw in [
-        (0x158652C, 0xD2800062),
-        (0x158654C, 0xD28000C2),
-        (0x1586558, 0xD2800082),
-    ]:
-        put(addr, [0xD2800102], expect=[oldw], note="firstScreenCount = 8")
+    if args.profile_out:
+        # 必须写 LF：CRLF 会让手机上的按字写盘错位
+        Path(args.profile_out).write_bytes(render_profile(plan, cfg).encode("utf-8"))
+        print("profile 已写出: %s" % args.profile_out)
 
-    # constructor initial value of field_27: 4 -> 8
-    put(0x155B03C, [0xD2800100], expect=[0xD2800080], note="field_27 init = 8")
+    if args.dry_run:
+        print("--dry-run：未写出 %s" % (args.output or "(未指定输出)"))
+        return 0
 
-    # _buildScreen: row length fixed to 4 cells (was field_27)
-    put(0x1111164, [0xD2800084], expect=[0xF8427064], note="row length = 4")
-
-    # _secondScreenHeight: divisor fixed to 4 rows per page
-    put(0x1118888, [0xD2800082], expect=[0xF8427022], note="second screen divisor = 4")
-
-    open(dst, "wb").write(data)
-    print("wrote %s sha256=%s" % (dst, hashlib.sha256(data).hexdigest()))
+    if not args.output:
+        print("缺少输出文件", file=sys.stderr)
+        return 2
+    Path(args.output).write_bytes(patched)
+    print("已写出 %s  大小 %d  sha256=%s" % (args.output, len(patched), out_sha))
+    if out_sha == EXPECTED_SHA256:
+        print("警告：产物与输入完全相同，配置可能等于原厂参数")
     return 0
 
 

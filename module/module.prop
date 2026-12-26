@@ -1,6 +1,6 @@
 id=bydrow2_919
 name=比亚迪车控双排 (9.19.0)
-version=v1.3-919
-versionCode=4
+version=v1.24-919
+versionCode=25
 author=xiaojw
-description=把比亚迪 App 9.19.0 爱车页车控按钮从单排横向翻页改为双排直接显示（每行 4 个，每页 8 个）
+description=爱车页车控按钮双排显示，每排可设 3/4/5 个，5 个时可开启 cell 尺寸缩小。设置页可随时切换，支持 Magisk / KernelSU / APatch。

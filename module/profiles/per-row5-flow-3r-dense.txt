@@ -1,0 +1,60 @@
+# byd-double-row-btn patch profile（模块运行期用 dd 按字写回）
+# per_row=5 rows=3 layout=flow dense=1
+# row_length=5 page_count=15 second_divisor=5 tile_height=70.000000 cross_axis=5
+# words=37 bytes=148
+# _buildScreen 每排单元数 @ 0x1111164
+1111164:d28000a4
+# _calculateFirstScreenCount/窄屏 @ 0x158652c
+158652c:d28001e2
+# _calculateFirstScreenCount/宽屏 @ 0x158654c
+158654c:d28001e2
+# _calculateFirstScreenCount/默认 @ 0x1586558
+1586558:d28001e2
+# field_27 初值 @ 0x155b03c
+155b03c:d28001e0
+# _secondScreenHeight 行数除数 @ 0x1118888
+1118888:d28000a2
+# _firstScreenHeight @ 0x1118a08
+1118a08:fc47f022
+1118a0c:d2c80005
+1118a10:f2e80d45
+1118a14:9e6700a1
+1118a18:1e610843
+1118a1c:1e661005
+1118a20:1e650846
+1118a24:1e662863
+1118a28:1e655005
+1118a2c:1e650846
+1118a30:1e662863
+1118a34:1e641005
+1118a38:1e652863
+1118a3c:fc453026
+1118a40:1e6208c6
+1118a44:1e662860
+1118a48:d65f03c0
+1118a4c:d503201f
+1118a50:d503201f
+# dense: _buildScreen 首屏尺寸 改常量基址 @ 0x111112c
+111112c:91401b71
+# dense: _buildScreen 首屏尺寸 取新常量 @ 0x1111130
+1111130:fd462220
+# dense: _secondScreenHeight 改常量基址 @ 0x11188cc
+11188cc:91401b71
+# dense: _secondScreenHeight 取新常量 @ 0x11188d0
+11188d0:fd462220
+# dense: 按钮方块 Container#1 改常量基址 @ 0x1141dd8
+1141dd8:91401b71
+# dense: 按钮方块 Container#1 取新常量 @ 0x1141ddc
+1141ddc:fd462222
+# dense: 按钮圆角半径 改常量基址 @ 0x1141ef4
+1141ef4:91401b71
+# dense: 按钮圆角半径 取新常量 @ 0x1141ef8
+1141ef8:fd462222
+# dense: 按钮方块 Container#2（高度来源） 改常量基址 @ 0x1141f50
+1141f50:91401b71
+# dense: 按钮方块 Container#2（高度来源） 取新常量 @ 0x1141f54
+1141f54:fd462221
+# compact: 按钮间距 8.0 @ 0x1111128
+1111128:1e641001
+# compact: 图标文字间隔 5.0 @ 0x1141a1c
+1141a1c:1e629001

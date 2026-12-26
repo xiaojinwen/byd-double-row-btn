@@ -1,0 +1,484 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>车控按钮布局</title>
+<style>
+  :root {
+    --bg: #0f1115;
+    --card: #171a21;
+    --card2: #1e222b;
+    --line: #2a2f3a;
+    --fg: #e8eaef;
+    --dim: #8b94a7;
+    --accent: #e23b3b;
+    --accent2: #ff6b6b;
+    --ok: #37c26a;
+  }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body { overflow-x: hidden; max-width: 100%; }
+  /* KernelSU 的 WebView 里 env(safe-area-inset-top) 恒为 0，
+     所以顶栏留白只能写死。Xiaomi 420dpi 状态栏约 50 CSS px，留 56。 */
+  body {
+    margin: 0; padding: 56px 16px 32px;
+    background: var(--bg); color: var(--fg);
+    font: 15px/1.5 -apple-system, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+  }
+  html { background: var(--bg); }
+  h1 { font-size: 19px; margin: 0 0 2px; letter-spacing: .5px; }
+  .sub { color: var(--dim); font-size: 12.5px; margin-bottom: 18px; }
+  .card {
+    background: var(--card); border: 1px solid var(--line); border-radius: 14px;
+    padding: 16px; margin-bottom: 14px;
+  }
+  .label { font-size: 13px; color: var(--dim); margin-bottom: 10px; }
+  .seg { display: flex; gap: 8px; }
+  .seg button {
+    flex: 1; padding: 13px 0; border-radius: 11px; cursor: pointer;
+    background: var(--card2); color: var(--fg);
+    border: 1px solid var(--line);
+    font-size: 15px; font-weight: 600; transition: .15s;
+    font-variant-numeric: tabular-nums;
+  }
+  .seg button small { display: block; font-size: 11px; font-weight: 400; color: var(--dim); margin-top: 3px; }
+  .seg button.on {
+    background: linear-gradient(180deg, var(--accent2), var(--accent));
+    border-color: var(--accent); color: #fff;
+  }
+  .seg button.on small { color: rgba(255,255,255,.82); }
+  .row { display: flex; justify-content: space-between; align-items: center; padding: 7px 0; }
+  .row + .row { border-top: 1px dashed var(--line); }
+  .row .k { color: var(--dim); font-size: 13px; }
+  .row .v { font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 12.5px; text-align: right; word-break: break-all; }
+  .actions { display: flex; gap: 10px; margin-top: 4px; }
+  .actions button {
+    flex: 1; padding: 14px 0; border-radius: 12px; border: none; cursor: pointer;
+    font-size: 15px; font-weight: 600;
+  }
+  #applyBtn { background: linear-gradient(180deg, var(--accent2), var(--accent)); color: #fff; }
+  #restartBtn { background: var(--card2); color: var(--fg); border: 1px solid var(--line); }
+  .actions button:disabled { opacity: .5; }
+  #toast {
+    position: fixed; left: 50%; bottom: 34px; transform: translate(-50%, 20px);
+    background: #000d; color: #fff; padding: 10px 18px; border-radius: 999px;
+    font-size: 13.5px; opacity: 0; transition: .22s; pointer-events: none; max-width: 88vw;
+  }
+  #toast.show { opacity: 1; transform: translate(-50%, 0); }
+  .hint { color: var(--dim); font-size: 12px; margin-top: 10px; line-height: 1.6;
+          white-space: pre-wrap; overflow-wrap: anywhere; word-break: break-word; max-width: 100%; }
+  .badge { display: inline-block; padding: 2px 8px; border-radius: 6px; font-size: 11.5px; }
+  .badge.ok { background: #12351f; color: var(--ok); }
+  .badge.warn { background: #3a2411; color: #f0a04b; }
+  code { background: #0b0d11; padding: 2px 5px; border-radius: 5px; font-size: 12px;
+         display: block; max-width: 100%; overflow-x: auto;
+         white-space: pre-wrap; overflow-wrap: anywhere; word-break: break-all; }
+</style>
+</head>
+<body>
+  <h1>车控按钮布局</h1>
+  <div class="sub">比亚迪 App 9.19.0 爱车页 · 双排车控</div>
+
+  <div class="card">
+    <div class="label">每排按钮数（选 5 个时按钮自动缩小并收紧间距）</div>
+    <div class="seg" id="perRowSeg">
+      <button data-v="3">3 个<small>原厂宽度</small></button>
+      <button data-v="4">4 个<small>原厂宽度</small></button>
+      <button data-v="5">5 个<small>自动缩小</small></button>
+    </div>
+  </div>
+
+  <div class="card">
+    <div class="label">排数</div>
+    <div class="seg" id="rowsSeg">
+      <button data-v="1">1 排</button>
+      <button data-v="2">2 排<small>双排</small></button>
+      <button data-v="3">3 排</button>
+    </div>
+  </div>
+
+
+
+  <div class="card" id="statusCard">
+    <div class="row"><span class="k">当前设置</span><span class="v" id="curSetting">读取中…</span></div>
+    <div class="row"><span class="k">补丁状态</span><span class="v" id="curState">—</span></div>
+    <div class="row"><span class="k">执行接口</span><span class="v" id="curApi">检测中…</span></div>
+    <div class="row"><span class="k">最近命令</span><span class="v" id="curDiag">—</span></div>
+    <div class="row"><span class="k">profile</span><span class="v" id="curProfile">—</span></div>
+    <div class="row"><span class="k">模块目录</span><span class="v" id="curModDir">—</span></div>
+  </div>
+
+  <div class="actions">
+    <button id="applyBtn">保存并生效</button>
+    <button id="restartBtn">重启 App</button>
+  </div>
+  <div class="hint" id="footerHint">改动写入模块后，需要重启比亚迪 App 才会看到效果（不用重启手机）。</div>
+  <div class="hint" id="buildTag">设置页 UI —</div>
+
+  <div id="toast"></div>
+
+<script>
+(function () {
+  // 出问题时先看这一行的版本号，再看「执行接口 / 最近命令」两行
+  var UI_BUILD = "v1.10";           // 设置页自身版本
+  var modVer = "…";                 // 模块版本，启动后从 settings.sh version 动态读
+  var MODDIR = "/data/adb/modules/bydrow2_919";
+  var PKG = "com.byd.aeri.caranywhere";
+  var SHELL = "/system/bin/sh";
+  var state = { per_row: "4", rows: "2" };
+
+  var bridge = null;      // window.ksu / ap / mmrl
+  var chosen = null;      // 探测出来的调用形状
+  var API_NAME = "无";
+  var lastDiag = "—";
+  var probeErr = "";
+  var seq = 0;
+
+  function $(id) { return document.getElementById(id); }
+
+  function toast(msg) {
+    var el = $("toast");
+    el.textContent = msg;
+    el.classList.add("show");
+    clearTimeout(el._t);
+    el._t = setTimeout(function () { el.classList.remove("show"); }, 2600);
+  }
+
+  function setDiag(s) {
+    lastDiag = s;
+    var el = $("curDiag");
+    if (el) el.textContent = s;
+  }
+
+  // ---------------------------------------------------------------- shell 拼装
+  // 只传一个字符串给 ksu.exec：命令自己拼好、参数自己转义，避免把数组塞进
+  // 声明成 String 的 Java 参数里（那会直接抛 Java exception）。
+  function shq(s) { return "'" + String(s).replace(/'/g, "'\\''") + "'"; }
+
+  function buildCmd(bin, args) {
+    var parts = [shq(bin)];
+    for (var i = 0; i < (args || []).length; i++) parts.push(shq(args[i]));
+    return parts.join(" ");
+  }
+
+  // ---------------------------------------------------------------- 结果归一化
+  // 各家回调形状：{errno,stdout,stderr} / (errno,stdout,stderr) / 单个 JSON 字符串
+  function norm(a, b, c) {
+    if (a && typeof a === "object") {
+      return {
+        errno: Number(a.errno) | 0,
+        stdout: a.stdout == null ? "" : String(a.stdout),
+        stderr: a.stderr == null ? "" : String(a.stderr)
+      };
+    }
+    if (typeof a === "string" && a.charAt(0) === "{") {
+      try {
+        var o = JSON.parse(a);
+        return {
+          errno: Number(o.errno) | 0,
+          stdout: o.stdout == null ? "" : String(o.stdout),
+          stderr: o.stderr == null ? "" : String(o.stderr)
+        };
+      } catch (e) { /* 不是 JSON，落到下面 */ }
+    }
+    return {
+      errno: (a === undefined || a === null) ? 0 : (Number(a) | 0),
+      stdout: b == null ? "" : String(b),
+      stderr: c == null ? "" : String(c)
+    };
+  }
+
+  // ---------------------------------------------------------------- 调用形状
+  // KernelSU / KSU-Next / APatch / MMRL 的 exec 签名各不相同，而且其中一些参数是
+  // Java String，塞数组/函数/对象进去会抛 "Java exception was raised during
+  // method invocation"。所以这里把「命令 + 回调」都做成字符串，逐个形状试。
+  var VARIANTS = [
+    { id: "exec(cmd, null, 名字)",        call: function (b, cmd, n) { return b.exec(cmd, null, n); } },
+    { id: "exec(cmd, 名字)",              call: function (b, cmd, n) { return b.exec(cmd, n); } },
+    { id: "exec(cmd, '', 名字)",          call: function (b, cmd, n) { return b.exec(cmd, "", n); } },
+    { id: "exec([sh,-c,cmd], null, 名字)", call: function (b, cmd, n) { return b.exec([SHELL, "-c", cmd], null, n); } },
+    { id: "exec(cmd, null, 函数)",        call: function (b, cmd, n) { return b.exec(cmd, null, window[n]); } },
+    { id: "exec(cmd, {}, 函数)",          call: function (b, cmd, n) { return b.exec(cmd, {}, window[n]); } }
+  ];
+
+  function attempt(v, cmd, timeoutMs) {
+    return new Promise(function (resolve, reject) {
+      var name = "__cb" + (++seq);
+      var settled = false;
+      var timer = null;
+      function ok(r) {
+        if (settled) return;
+        settled = true;
+        if (timer) clearTimeout(timer);
+        delete window[name];
+        resolve(r);
+      }
+      function bad(e) {
+        if (settled) return;
+        settled = true;
+        if (timer) clearTimeout(timer);
+        delete window[name];
+        reject(e);
+      }
+      // 有些实现是 evaluateJavascript("window['名字'](...)")，必须挂到 window 上
+      window[name] = function (a, b, c) { ok(norm(a, b, c)); };
+      timer = setTimeout(function () { bad(new Error("超时 " + Math.round(timeoutMs / 1000) + "s")); }, timeoutMs);
+      var ret;
+      try {
+        ret = v.call(bridge, cmd, name);
+      } catch (e) {
+        return bad(e);
+      }
+      if (ret && typeof ret.then === "function") {
+        ret.then(function (r) { ok(norm(r, r && r.stdout, r && r.stderr)); }, bad);
+      }
+    });
+  }
+
+  function pickBridge() {
+    var names = ["ksu", "ap", "ksud"];
+    for (var i = 0; i < names.length; i++) {
+      var b = window[names[i]];
+      if (b && typeof b.exec === "function") {
+        API_NAME = names[i] + ".exec";
+        return b;
+      }
+    }
+    if (window.mmrl && typeof window.mmrl.exec === "function") {
+      API_NAME = "mmrl.exec";
+      return window.mmrl;
+    }
+    return null;
+  }
+
+  function waitForBridge(ms) {
+    return new Promise(function (resolve) {
+      var t0 = Date.now();
+      (function poll() {
+        var b = pickBridge();
+        if (b) { bridge = b; return resolve(b); }
+        if (Date.now() - t0 >= (ms || 2000)) return resolve(null);
+        setTimeout(poll, 120);
+      })();
+    });
+  }
+
+  var PROBE = "echo __probe_ok__";
+
+  function probe() {
+    var i = 0;
+    function next() {
+      if (i >= VARIANTS.length) return Promise.reject(new Error(probeErr || "没有可用的调用形状"));
+      var v = VARIANTS[i++];
+      return attempt(v, PROBE, 1500).then(function (r) {
+        var s = (r.stdout || "") + (r.stderr || "");
+        if (s.indexOf("__probe_ok__") >= 0) { chosen = v; return v; }
+        probeErr = v.id + " 无输出";
+        return next();
+      }, function (e) {
+        probeErr = v.id + " → " + ((e && e.message) || e);
+        return next();
+      });
+    }
+    return next();
+  }
+
+  function apiText() {
+    if (!bridge) return "未检测到（只能走终端）";
+    if (!chosen) return API_NAME + "（未通）";
+    return API_NAME + " · " + chosen.id;
+  }
+
+  function exec(cmd, timeoutMs) {
+    if (!bridge) return Promise.reject(new Error("当前环境没有 root 执行接口"));
+    if (!chosen) return Promise.reject(new Error("执行接口未就绪：" + (probeErr || "探测中")));
+    var t0 = Date.now();
+    var short = cmd.length > 34 ? cmd.slice(0, 34) + "…" : cmd;
+    return attempt(chosen, cmd, timeoutMs || 15000).then(function (r) {
+      setDiag(short + " → errno=" + r.errno + " / " + (Date.now() - t0) + "ms" +
+              (r.stderr ? " / " + String(r.stderr).trim().slice(0, 48) : ""));
+      return r;
+    }, function (e) {
+      setDiag(short + " → " + ((e && e.message) || e));
+      throw e;
+    });
+  }
+
+  function shRun(args, timeoutMs) {
+    return exec(buildCmd(MODDIR + "/settings.sh", args), timeoutMs);
+  }
+
+  // ---------------------------------------------------------------- 解析
+  function parseKV(text) {
+    var out = {};
+    (text || "").split("\n").forEach(function (line) {
+      var i = line.indexOf("=");
+      if (i > 0) out[line.slice(0, i).trim()] = line.slice(i + 1).trim();
+    });
+    return out;
+  }
+
+  function mark(segId, value) {
+    var seg = $(segId);
+    if (!seg) return;
+    Array.prototype.forEach.call(seg.querySelectorAll("button"), function (b) {
+      b.classList.toggle("on", b.dataset.v === value);
+    });
+  }
+
+  function renderState(kv) {
+    $("curSetting").textContent = "每排 " + kv.PER_ROW + " 个 / " + kv.ROWS + " 排";
+    $("curProfile").textContent = kv.PROFILE || "—";
+    if (kv.MODDIR && kv.MODDIR !== MODDIR) MODDIR = kv.MODDIR;
+    $("curModDir").textContent = MODDIR;
+    $("curApi").textContent = apiText();
+    state.per_row = kv.PER_ROW; state.rows = kv.ROWS;
+    mark("perRowSeg", state.per_row);
+    mark("rowsSeg", state.rows);
+  }
+
+  function refreshStatus() {
+    return shRun(["status"], 20000).then(function (r) {
+      var text = r.stdout || "";
+      var el = $("curState");
+      var m = text.match(/状态\s*:\s*(.+)/);
+      if (!m) { el.textContent = "未检测到 App"; return; }
+      var s = m[1].trim();
+      el.innerHTML = /已生效/.test(s)
+        ? '<span class="badge ok">' + s + "</span>"
+        : '<span class="badge warn">' + s + "</span>";
+    }).catch(function () {});
+  }
+
+  function showFallback(reason) {
+    $("curSetting").textContent = "无法读取：" + reason;
+    $("curState").innerHTML = '<span class="badge warn">网页内执行失败</span>';
+    $("curApi").textContent = apiText();
+    $("footerHint").innerHTML =
+      "可以在终端里直接改（改完重启 App 生效）：<br>" +
+      "<code>sh " + MODDIR + "/settings.sh set per_row 5</code><br>" +
+      "<code>sh " + MODDIR + "/settings.sh apply</code>";
+  }
+
+  // 模块目录万一不叫这个（换了 id / 多版本共存），用一次 glob 找回来
+  function discoverModDir() {
+    var cmd = "for d in /data/adb/modules/*; do [ -f \"$d/settings.sh\" ] && echo \"$d\"; done";
+    return exec(cmd, 8000).then(function (r) {
+      var lines = String(r.stdout || "").split("\n").filter(function (s) { return s.trim(); });
+      if (!lines.length) return MODDIR;
+      for (var i = 0; i < lines.length; i++) {
+        if (lines[i].indexOf("bydrow2") >= 0) return lines[i].trim();
+      }
+      return lines[0].trim();
+    });
+  }
+
+  // 模块版本从 module.prop 动态读，别写死在页面里
+  function refreshModVersion() {
+    return shRun(["version"], 10000).then(function (r) {
+      var v = String(r.stdout || "").trim().split("\n").pop().trim();
+      if (v) modVer = v;
+    }).catch(function () {}).then(function () {
+      $("buildTag").textContent = "设置页 " + UI_BUILD + " · 模块 " + modVer;
+    });
+  }
+
+  function refresh() {
+    $("buildTag").textContent = "设置页 " + UI_BUILD + " · 模块 " + modVer;
+    $("curApi").textContent = apiText();
+    return waitForBridge(2000).then(function (b) {
+      if (!b) throw new Error("没有检测到 root 执行接口（请从管理器的模块页打开本页）");
+      return probe();
+    }).then(function () {
+      $("curApi").textContent = apiText();
+      return refreshModVersion();
+    }).then(function () {
+      return shRun(["get"], 15000);
+    }).then(function (r) {
+      if (r.errno && r.errno !== 0 && !r.stdout) {
+        throw new Error((r.stderr || "").trim() || ("errno " + r.errno));
+      }
+      if (!r.stdout) throw new Error("脚本没有输出");
+      renderState(parseKV(r.stdout));
+      return refreshStatus();
+    }).catch(function (e) {
+      var msg = (e && e.message ? e.message : String(e));
+      if (/没有输出|不能|不存在|not found/i.test(msg)) {
+        return discoverModDir().then(function (dir) {
+          MODDIR = dir;
+          $("curModDir").textContent = MODDIR;
+          return shRun(["get"], 15000);
+        }).then(function (r) {
+          renderState(parseKV(r.stdout));
+          return refreshStatus();
+        }).catch(function (e2) {
+          $("curApi").textContent = apiText();
+          showFallback((e2 && e2.message ? e2.message : String(e2)) + "  [" + UI_BUILD + "]");
+        });
+      }
+      $("curApi").textContent = apiText();
+      showFallback(msg + "  [" + UI_BUILD + "]");
+    });
+  }
+
+  function bindSeg(segId, key) {
+    $(segId).addEventListener("click", function (ev) {
+      var btn = ev.target.closest ? ev.target.closest("button") : null;
+      if (!btn) return;
+      state[key] = btn.dataset.v;
+      mark(segId, state[key]);
+    });
+  }
+
+  function apply() {
+    var btn = $("applyBtn");
+    btn.disabled = true;
+    btn.textContent = "写入中…";
+    shRun(["set", "per_row", state.per_row], 15000)
+      .then(function () { return shRun(["set", "rows", state.rows], 15000); })
+
+      .then(function () {
+        btn.textContent = "打补丁中…";
+        return shRun(["apply"], 90000);   // 打补丁要重写 25MB 的 .so，给足时间
+      })
+      .then(function (r) {
+        if (r.errno) throw new Error((r.stderr || r.stdout || "").trim() || ("errno " + r.errno));
+        toast("已保存，重启 App 后生效");
+        return refresh();
+      })
+      .catch(function (e) {
+        var msg = (e && e.message ? e.message : String(e));
+        toast("失败：" + msg);
+        // 失败时把日志尾巴贴出来，省的再去翻文件
+        shRun(["log", "8"], 15000).then(function (r) {
+          var tail = String(r.stdout || "").trim();
+          if (tail) {
+            $("footerHint").innerHTML = "失败：" + msg + "<br><code>" +
+              tail.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/\n/g, "<br>") + "</code>";
+          }
+        }).catch(function () {});
+      })
+      .then(function () {
+        btn.disabled = false;
+        btn.textContent = "保存并生效";
+      });
+  }
+
+  function restartApp() {
+    if (!chosen) { toast("当前环境无法执行"); return; }
+    exec(SHELL + " /system/bin/am force-stop " + shq(PKG), 15000)
+      .then(function () { toast("已停止 App，重新打开即可"); })
+      .catch(function (e) { toast("停止失败：" + (e && e.message ? e.message : e)); });
+  }
+
+  bridge = pickBridge();
+  bindSeg("perRowSeg", "per_row");
+  bindSeg("rowsSeg", "rows");
+
+  $("applyBtn").addEventListener("click", apply);
+  $("restartBtn").addEventListener("click", restartApp);
+  refresh();
+})();
+</script>
+</body>
+</html>
