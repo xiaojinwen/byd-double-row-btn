@@ -7,6 +7,8 @@
 #   settings.sh set per_row 5           每排 3/4/5 个
 #   settings.sh set rows 2              排数 1/2/3
 #   settings.sh set layout slot         布局 slot=占位 / flow=顺排
+#   settings.sh set hide_ecology 1      隐藏爱车页「智慧生态」卡片（1=隐藏 0=显示）
+#   settings.sh set hide_map 1          隐藏爱车页「地图服务」卡片
 #   settings.sh apply                   按当前设置重新打补丁（立即生效需重启 App）
 #   settings.sh status                  查看 App 里 libapp.so 的实际状态
 #   settings.sh reset                   还原原版 libapp.so
@@ -29,6 +31,8 @@ EXPECT_SIZE=25887664
 DEFAULT_PER_ROW=4
 DEFAULT_ROWS=2
 DEFAULT_LAYOUT=slot
+DEFAULT_HIDE_ECO=0
+DEFAULT_HIDE_MAP=0
 
 CR=$(printf '\r')
 
@@ -55,24 +59,28 @@ load_conf() {
   ROWS=$(conf_get ROWS "$DEFAULT_ROWS")
   LAYOUT=$(conf_get LAYOUT "$DEFAULT_LAYOUT")
   DENSE=$(conf_get DENSE "0")
+  HIDE_ECO=$(conf_get HIDE_ECO "$DEFAULT_HIDE_ECO")
+  HIDE_MAP=$(conf_get HIDE_MAP "$DEFAULT_HIDE_MAP")
   case "$PER_ROW" in 3|4|5) ;; *) PER_ROW=$DEFAULT_PER_ROW ;; esac
   case "$ROWS" in 1|2|3) ;; *) ROWS=$DEFAULT_ROWS ;; esac
   case "$LAYOUT" in slot|flow) ;; *) LAYOUT=$DEFAULT_LAYOUT ;; esac
   case "$DENSE" in 0|1) ;; *) DENSE=0 ;; esac
+  case "$HIDE_ECO" in 0|1) ;; *) HIDE_ECO=$DEFAULT_HIDE_ECO ;; esac
+  case "$HIDE_MAP" in 0|1) ;; *) HIDE_MAP=$DEFAULT_HIDE_MAP ;; esac
 }
 
-# 只覆盖 PER_ROW / ROWS / LAYOUT / DENSE，其余键（SO_* 内置档位、注释）原样保留。
+# 只覆盖 PER_ROW / ROWS / LAYOUT / DENSE / HIDE_*，其余键（SO_* 内置档位、注释）原样保留。
 # 早先这里是整份重写，结果改一次档位就把 SO_* 抹掉，完整版的「直接复制」失效。
 save_conf() {
   tmp="$CONF.tmp"
   : > "$tmp" 2>/dev/null
   if [ -f "$CONF" ]; then
-    grep -vE '^(PER_ROW|ROWS|LAYOUT|DENSE)=' "$CONF" 2>/dev/null > "$tmp"
+    grep -vE '^(PER_ROW|ROWS|LAYOUT|DENSE|HIDE_ECO|HIDE_MAP)=' "$CONF" 2>/dev/null > "$tmp"
   fi
   {
     printf '\n'
-    printf 'PER_ROW=%s\nROWS=%s\nLAYOUT=%s\nDENSE=%s\n' \
-      "$PER_ROW" "$ROWS" "$LAYOUT" "$DENSE"
+    printf 'PER_ROW=%s\nROWS=%s\nLAYOUT=%s\nDENSE=%s\nHIDE_ECO=%s\nHIDE_MAP=%s\n' \
+      "$PER_ROW" "$ROWS" "$LAYOUT" "$DENSE" "$HIDE_ECO" "$HIDE_MAP"
   } >> "$tmp"
   mv -f "$tmp" "$CONF" 2>/dev/null || cp -f "$tmp" "$CONF" 2>/dev/null
   rm -f "$tmp" 2>/dev/null
@@ -81,7 +89,7 @@ save_conf() {
 
 # 缓存只留当前档位那一份，避免切 3/4/5 累积出 75MB 的 .so
 prune_cache() {
-  keep="libapp_row${PER_ROW}_${LAYOUT}_${ROWS}r$([ "$DENSE" = "1" ] && echo "_dense").so"
+  keep="libapp_row${PER_ROW}_${LAYOUT}_${ROWS}r$([ "$DENSE" = "1" ] && echo "_dense")$(hide_suffix).so"
   for f in "$CACHE"/libapp_row*.so; do
     [ -f "$f" ] || continue
     [ "${f##*/}" = "$keep" ] && continue
@@ -107,6 +115,56 @@ profile_path() {
   # 那样页容量和高度都是错的，界面上看着像“没生效”。
   logln "profile missing: ${p##*/}"
   return 1
+}
+
+# ---------------------------------------------------------------- 隐藏卡片
+# 「智慧生态 / 地图服务」是两份独立 profile（hide-ecology / hide-map），地址和布局
+# profile 不重叠，所以在任何档位上都能单独叠加或撤销。
+hide_keys() {
+  [ "$HIDE_ECO" = "1" ] && echo ecology
+  [ "$HIDE_MAP" = "1" ] && echo map
+}
+
+# 只输出真实存在的 hide profile（找不到时另行提示，不当成致命错误）
+hide_profiles() {
+  for k in $(hide_keys); do
+    p="$PROFILES/hide-$k.txt"
+    [ -f "$p" ] && echo "$p"
+  done
+}
+
+# 开关打开了但模块里没有对应 profile（旧模块包）——要明确报出来
+hide_missing() {
+  for k in $(hide_keys); do
+    [ -f "$PROFILES/hide-$k.txt" ] || echo "$k"
+  done
+}
+
+# 缓存文件名后缀：只切隐藏开关也必须换一份缓存，否则会命中旧产物
+hide_suffix() {
+  s=""
+  [ "$HIDE_ECO" = "1" ] && s="${s}_he"
+  [ "$HIDE_MAP" = "1" ] && s="${s}_hm"
+  echo "$s"
+}
+
+hide_text() {
+  t=""
+  [ "$HIDE_ECO" = "1" ] && t="智慧生态"
+  [ "$HIDE_MAP" = "1" ] && t="${t}$([ -n "$t" ] && echo "、")地图服务"
+  [ -n "$t" ] && echo "隐藏 $t" || echo "两张卡片都显示"
+}
+
+# 参与打补丁的全部 profile 的内容指纹（布局 + 隐藏）。缓存键、applied.state、
+# --force 判定都用它，任何一个 profile 变了就重打。
+profiles_fingerprint() {
+  fp=""
+  p=$(profile_path 2>/dev/null)
+  [ -n "$p" ] && fp=$(sha_of "$p")
+  for hp in $(hide_profiles); do
+    fp="${fp}$(sha_of "$hp")"
+  done
+  echo "$fp"
 }
 
 # ---------------------------------------------------------------- 按字写盘
@@ -170,6 +228,8 @@ revert_in_place() {
 # 设置一致，就直接用它，不再走按字写盘 —— 更快，也不依赖 dd。
 so_matches_conf() {
   [ -f "$MODDIR/libapp_patched.so" ] || return 1
+  # 内置 .so 里没有隐藏补丁，所以只要开了隐藏就走 profile 路径
+  [ "$HIDE_ECO" = "0" ] && [ "$HIDE_MAP" = "0" ] || return 1
   [ "$(conf_get SO_PER_ROW "")" = "$PER_ROW" ] &&
     [ "$(conf_get SO_LAYOUT "")" = "$LAYOUT" ] &&
     [ "$(conf_get SO_ROWS "")" = "$ROWS" ]
@@ -184,8 +244,7 @@ build_patched() {
   prof=$(profile_path)
   # 缓存键必须包含 profile 内容指纹：换档位/改 profile 后旧缓存必须失效，
   # 否则会像之前那样「配置变了但复用了旧缓存」，看着像没生效。
-  cur_prof_sha=""
-  [ -n "$prof" ] && cur_prof_sha=$(sha_of "$prof")
+  cur_prof_sha=$(profiles_fingerprint)
   if [ -f "$out" ] && [ -f "$out.sha" ] && [ -n "$cur_prof_sha" ] &&
      [ "$(cat "$out.profile" 2>/dev/null)" = "$cur_prof_sha" ]; then
     logln "cache hit ${out##*/}"
@@ -207,6 +266,16 @@ build_patched() {
       logln "build failed: profile=${prof##*/}"
       return 1
     fi
+    # 布局写完再叠加隐藏 profile（两份地址不重叠，顺序无所谓，但保持固定）
+    for hp in $(hide_profiles); do
+      if ! write_profile_words "$out" "$hp"; then
+        logln "build failed: hide profile ${hp##*/}"
+        return 1
+      fi
+    done
+    for k in $(hide_missing); do
+      logln "WARN: hide-$k.txt 缺失，隐藏开关未生效"
+    done
   fi
   size=$(stat -c %s "$out" 2>/dev/null)
   if [ "$size" != "$EXPECT_SIZE" ]; then
@@ -222,7 +291,7 @@ build_patched() {
 # 缓存文件名必须带上 DENSE，否则「5 个不缩」和「5 个缩」会命中同一份缓存，
 # 切了开关也不生效（之前就踩过这个坑）。
 cache_file() {
-  echo "$CACHE/libapp_row${PER_ROW}_${LAYOUT}_${ROWS}r$([ "$DENSE" = "1" ] && echo "_dense").so"
+  echo "$CACHE/libapp_row${PER_ROW}_${LAYOUT}_${ROWS}r$([ "$DENSE" = "1" ] && echo "_dense")$(hide_suffix).so"
 }
 
 cache_sha() {
@@ -232,7 +301,7 @@ cache_sha() {
   # 让 apply 继续走下去重新构建，而不是拿旧缓存的 sha 判「已经是目标状态」。
   p=$(profile_path 2>/dev/null)
   pf="$(cache_file).profile"
-  if [ -n "$p" ] && [ -f "$pf" ] && [ "$(cat "$pf" 2>/dev/null)" = "$(sha_of "$p")" ]; then
+  if [ -n "$p" ] && [ -f "$pf" ] && [ "$(cat "$pf" 2>/dev/null)" = "$(profiles_fingerprint)" ]; then
     cat "$f"
   fi
 }
@@ -307,10 +376,7 @@ is_patched_by_us() {
 #   - 漏了 profile 指纹 → 模块升级换了新 profile，快路径仍然放行，用旧缓存。
 # 这两个都实际踩过。
 state_of() {
-  _p=$(profile_path 2>/dev/null)
-  _ps=""
-  [ -n "$_p" ] && _ps=$(sha_of "$_p")
-  echo "$PER_ROW:$LAYOUT:$ROWS:$DENSE:$_ps:$(stat -c %s "$1" 2>/dev/null):$(stat -c %Y "$1" 2>/dev/null)"
+  echo "$PER_ROW:$LAYOUT:$ROWS:$DENSE:$HIDE_ECO$HIDE_MAP:$(profiles_fingerprint):$(stat -c %s "$1" 2>/dev/null):$(stat -c %Y "$1" 2>/dev/null)"
 }
 
 mark_applied() {
@@ -322,7 +388,7 @@ mark_applied() {
 # ---------------------------------------------------------------- 应用
 apply_all() {
   load_conf
-  logln "=== apply $(date) per_row=$PER_ROW rows=$ROWS layout=$LAYOUT ==="
+  logln "=== apply $(date) per_row=$PER_ROW rows=$ROWS layout=$LAYOUT dense=$DENSE hide=$HIDE_ECO/$HIDE_MAP ==="
   patched_sha=$(cache_sha)
   done_any=0
   for f in $(app_targets); do
@@ -435,30 +501,37 @@ read_word() {
 cmd_diag() {
   load_conf
   prof=$(profile_path) || prof=""
-  echo "设置     : 每排 $PER_ROW / $ROWS 排 / $LAYOUT / DENSE=$DENSE"
+  profs=""
+  [ -n "$prof" ] && profs="$prof"
+  for hp in $(hide_profiles); do profs="$profs $hp"; done
+  echo "设置     : 每排 $PER_ROW / $ROWS 排 / $LAYOUT / DENSE=$DENSE / $(hide_text)"
   echo "profile  : ${prof:-缺失}"
+  for hp in $(hide_profiles); do echo "hide     : ${hp##*/}"; done
+  for k in $(hide_missing); do echo "hide     : hide-$k.txt 缺失（开关没生效）"; done
   echo "applied  : $(cat "$MODDIR/applied.sha" 2>/dev/null || echo '(无记录)')"
   echo "内置 .so : $([ -f "$MODDIR/libapp_patched.so" ] && echo 有 || echo 无)"
   for f in $(app_targets); do
     echo "目标     : $f"
     echo "实际 sha : $(sha_of "$f")"
-    if [ -z "$prof" ]; then
+    if [ -z "$profs" ]; then
       echo "（没有 profile，跳过逐字比对）"
       continue
     fi
     ok=0
     bad=0
-    while IFS=: read -r off hex || [ -n "$off" ]; do
-      case "$hex" in *"$CR") hex=${hex%?} ;; esac
-      case "$off" in ''|'#'*) continue ;; esac
-      got=$(read_word "$f" "$off")
-      if [ "$got" = "$hex" ]; then
-        ok=$((ok + 1))
-      else
-        bad=$((bad + 1))
-        echo "  不匹配 0x$off  期望 $hex  实际 ${got:-读取失败}"
-      fi
-    done < "$prof"
+    for pf in $profs; do
+      while IFS=: read -r off hex || [ -n "$off" ]; do
+        case "$hex" in *"$CR") hex=${hex%?} ;; esac
+        case "$off" in ''|'#'*) continue ;; esac
+        got=$(read_word "$f" "$off")
+        if [ "$got" = "$hex" ]; then
+          ok=$((ok + 1))
+        else
+          bad=$((bad + 1))
+          echo "  不匹配 0x$off  期望 $hex  实际 ${got:-读取失败}"
+        fi
+      done < "$pf"
+    done
     echo "逐字比对 : $ok 条一致，$bad 条不一致"
     if [ "$bad" = "0" ]; then
       echo "=> 补丁确实在这个文件里；界面不对说明是补丁的语义问题，不是没写进去"
@@ -472,7 +545,10 @@ cmd_status() {
   load_conf
   echo "模块目录   : $MODDIR"
   echo "设置       : 每排 $PER_ROW 个 / $ROWS 排 / 布局 $LAYOUT$([ "$DENSE" = "1" ] && echo " / cell 尺寸缩小")"
+  echo "隐藏卡片   : $(hide_text)"
   echo "profile    : $(profile_path || echo '(缺失，该档位打不了补丁)')"
+  for hp in $(hide_profiles); do echo "hide profile: ${hp##*/}"; done
+  for k in $(hide_missing); do echo "hide profile: hide-$k.txt 缺失（开关没生效）"; done
   echo "缓存补丁   : $(cache_sha)"
   echo "原版备份   : $(orig_backup || echo '(无)')"
   if [ -f "$MODDIR/libapp_patched.so" ]; then
@@ -514,6 +590,8 @@ cmd_get() {
   echo "ROWS=$ROWS"
   echo "LAYOUT=$LAYOUT"
   echo "DENSE=$DENSE"
+  echo "HIDE_ECO=$HIDE_ECO"
+  echo "HIDE_MAP=$HIDE_MAP"
   echo "PROFILE=$(profile_path)"
   echo "MODDIR=$MODDIR"
 }
@@ -536,17 +614,21 @@ cmd_set() {
       case "$val" in slot|flow) LAYOUT=$val ;; *) echo "layout 只能是 slot/flow"; return 2 ;; esac ;;
     dense|DENSE)
       case "$val" in 0|1) DENSE=$val ;; *) echo "dense 只能是 0/1"; return 2 ;; esac ;;
-    *) echo "未知设置项: $key（可用 per_row / rows / layout）"; return 2 ;;
+    hide_ecology|HIDE_ECO|hide_eco)
+      case "$val" in 0|1) HIDE_ECO=$val ;; *) echo "hide_ecology 只能是 0/1"; return 2 ;; esac ;;
+    hide_map|HIDE_MAP)
+      case "$val" in 0|1) HIDE_MAP=$val ;; *) echo "hide_map 只能是 0/1"; return 2 ;; esac ;;
+    *) echo "未知设置项: $key（可用 per_row / rows / layout / dense / hide_ecology / hide_map）"; return 2 ;;
   esac
   save_conf
   # 任何设置变更都让「已打好」的标记失效，逼下一次 apply 真的重打，
   # 免得状态串漏字段时被 fast skip 吃掉。
   rm -f "$MODDIR/applied.state" 2>/dev/null
-  echo "已保存: 每排 $PER_ROW 个 / $ROWS 排 / 布局 $LAYOUT"
+  echo "已保存: 每排 $PER_ROW 个 / $ROWS 排 / 布局 $LAYOUT / $(hide_text)"
 }
 
 usage() {
-  sed -n '2,20p' "$0" | sed 's/^# \{0,1\}//'
+  sed -n '2,17p' "$0" | sed 's/^# \{0,1\}//'
 }
 
 # 被其它脚本 source 进来时只提供函数，不执行命令分发（scripts/test_shell.sh 用）
@@ -566,7 +648,8 @@ case "$cmd" in
     load_conf
     # --force：清掉「已打好」标记，强制重新打一遍（怀疑没生效时用）
     case "${1:-}" in --force|-f) rm -f "$MODDIR/applied.state" 2>/dev/null ;; esac
-    apply_all && echo "已应用：每排 $PER_ROW 个 / $ROWS 排 / 布局 $LAYOUT$([ "$DENSE" = "1" ] && echo " / cell 缩小")（重启 App 生效）"
+    apply_all && echo "已应用：每排 $PER_ROW 个 / $ROWS 排 / 布局 $LAYOUT$([ "$DENSE" = "1" ] && echo " / cell 缩小") / $(hide_text)（重启 App 生效）"
+    for k in $(hide_missing); do echo "警告：hide-$k.txt 缺失，该卡片仍会显示（重新刷入最新模块包）"; done
     ;;
   version|-v|--version)
     # WebUI 底部那行版本号靠它动态取，别再写死

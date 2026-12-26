@@ -6,8 +6,19 @@
 - `profiles`  : 逐字 profile 的生成/解析/应用
 - `patcher`   : 校验 → 打补丁 → 报告
 """
-from .config import PatchConfig, profile_name
-from .plan import PatchPlan, PatchSite, build_plan, build_revert_plan, first_screen_height_body
+from .config import HIDE_CHOICES, PatchConfig, profile_name
+from .plan import (
+    HIDE_KEYS,
+    HIDE_TARGETS,
+    HideTarget,
+    PatchPlan,
+    PatchSite,
+    build_hide_plan,
+    build_plan,
+    build_revert_plan,
+    first_screen_height_body,
+    hide_profile_name,
+)
 from .patcher import (
     EXPECTED_SHA256,
     EXPECTED_SIZE,
@@ -20,16 +31,29 @@ from .patcher import (
     sha256,
     verify_image,
 )
-from .profiles import apply_pairs, apply_text, parse_profile, render_profile, render_revert
+from .profiles import (
+    apply_pairs,
+    apply_text,
+    parse_profile,
+    render_hide_profile,
+    render_profile,
+    render_revert,
+)
 
 __all__ = [
     "PatchConfig",
     "PatchPlan",
     "PatchSite",
+    "HideTarget",
     "PatchError",
     "build_plan",
+    "build_hide_plan",
     "build_revert_plan",
     "first_screen_height_body",
+    "hide_profile_name",
+    "HIDE_CHOICES",
+    "HIDE_KEYS",
+    "HIDE_TARGETS",
     "profile_name",
     "patch_bytes",
     "verify_image",
@@ -38,6 +62,7 @@ __all__ = [
     "report",
     "sha256",
     "render_profile",
+    "render_hide_profile",
     "render_revert",
     "parse_profile",
     "apply_pairs",

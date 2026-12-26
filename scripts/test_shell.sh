@@ -43,10 +43,16 @@ printf 'PER_ROW=5\nROWS=2\nLAYOUT=slot\n' > "$TMP/config.conf"
 import struct, sys
 ADDRS = {0x1111164: 0xF8427064, 0x158652C: 0xD2800062, 0x158654C: 0xD28000C2,
          0x1586558: 0xD2800082, 0x155B03C: 0xD2800080, 0x1118888: 0xF8427022}
+# 隐藏卡片的两个注册闭包（原厂指令），不填的话「还原成原版」的往返对不上
+HIDE = {0x10F82E4: (0xA9BF79FD, 0xAA0F03FD, 0x94000004, 0xAA1D03EF, 0xA8C179FD, 0xD65F03C0),
+        0x10F82B8: (0xA9BF79FD, 0xAA0F03FD, 0x94000006, 0xF9400BA1,
+                    0xB800B001, 0xAA1D03EF, 0xA8C179FD, 0xD65F03C0)}
 data = bytearray(25887664)
 struct.pack_into("<12I", data, 0x1118A08, *([0xDEADBEEF] * 12))
 for a, w in ADDRS.items():
     struct.pack_into("<I", data, a, w)
+for a, ws in HIDE.items():
+    struct.pack_into("<%dI" % len(ws), data, a, *ws)
 open(sys.argv[1], "wb").write(bytes(data))
 PYEOF
 chk "$([ -s "$TMP/orig_input.so" ] && echo 1 || echo 0)" "合成原版 libapp.so"
@@ -282,6 +288,53 @@ SHA_NEW="$(sha256sum "$FAKE_APP" | cut -d' ' -f1)"
 chk "$([ "$SHA_OLD" != "$SHA_NEW" ] && echo 1 || echo 0)" "profile 变了之后产物跟着变（没吃旧缓存）"
 chk "$(grep -q 'cache stale' "$TMP/bydrow2_magisk.log" && echo 1 || echo 0)" "日志明确写了 cache stale"
 mv "$TMP/profiles/per-row5-slot-2r-dense.bak" "$TMP/profiles/per-row5-slot-2r-dense.txt"
+
+echo "== 16. 隐藏爱车页卡片（智慧生态 / 地图服务） =="
+# 两个隐藏目标：把 WidgetRegistry 的注册闭包整段换成「取池里的 SizedBox.shrink() + ret」
+HIDE_WORD=f9677b60      # ldr x0, [x27, #0x4ef0]
+ORIG_ECO=a9bf79fd       # 原厂闭包首条 stp
+printf 'PER_ROW=4\nROWS=2\nLAYOUT=slot\nDENSE=0\nHIDE_ECO=1\nHIDE_MAP=1\n' > "$TMP/config.conf"
+cp "$TMP/orig_input.so" "$FAKE_APP"
+rm -rf "$TMP/cache" "$TMP/applied.sha" "$TMP/applied.state"
+BYD_MODDIR="$TMP" BYD_SETTINGS_LIB=1 . "$TMP/settings.sh"
+EXPECT_ORIG="$SYNTH_SHA"
+app_targets() { echo "$FAKE_APP"; }
+load_conf
+chk "$([ "$HIDE_ECO" = "1" ] && [ "$HIDE_MAP" = "1" ] && echo 1 || echo 0)" "config.conf 里两个隐藏开关被读进来"
+chk "$(basename "$(cache_file)" | grep -q '_he_hm' && echo 1 || echo 0)" "缓存文件名带 hide 后缀（$(basename "$(cache_file)")）"
+apply_all >/dev/null
+chk "$([ "$(read_word "$FAKE_APP" 10f82e4)" = "$HIDE_WORD" ] && echo 1 || echo 0)" "智慧生态闭包已改成返回 SizedBox.shrink()"
+chk "$([ "$(read_word "$FAKE_APP" 10f82b8)" = "$HIDE_WORD" ] && echo 1 || echo 0)" "地图服务闭包已改成返回 SizedBox.shrink()"
+HIDE_SHA="$(sha256sum "$FAKE_APP" | cut -d' ' -f1)"
+chk "$([ "$HIDE_SHA" != "$SYNTH_SHA" ] && echo 1 || echo 0)" "产物确实变了（$HIDE_SHA）"
+
+# 与 Python 的 build_patch.py（同一档位 + --hide both）逐字节对拍
+if [ -n "$PY" ]; then
+  "$PY" "$HERE/build_patch.py" "$TMP/orig_input.so" "$TMP/py_hide.so" \
+      --per-row 4 --rows 2 --layout slot --hide both --relaxed >/dev/null 2>&1
+  PY_HIDE="$(sha256sum "$TMP/py_hide.so" | cut -d' ' -f1)"
+  chk "$([ "$HIDE_SHA" = "$PY_HIDE" ] && echo 1 || echo 0)" "shell（布局 + 2 份 hide profile）与 python 产物一致"
+else
+  echo "  SKIP python 不可用"
+fi
+
+# 只切隐藏开关也必须重打（快路径要失效、缓存不能串）
+: > "$TMP/bydrow2_magisk.log"
+cmd_set hide_map 0 >/dev/null
+load_conf
+apply_all >/dev/null
+chk "$(! grep -q 'fast skip' "$TMP/bydrow2_magisk.log" && echo 1 || echo 0)" "只关掉地图服务隐藏也重新打了补丁"
+chk "$(grep -q 'copied ok' "$TMP/bydrow2_magisk.log" && echo 1 || echo 0)" "并且真的写了文件"
+chk "$([ "$(read_word "$FAKE_APP" 10f82b8)" = "$ORIG_ECO" ] && echo 1 || echo 0)" "地图服务闭包退回原厂"
+chk "$([ "$(read_word "$FAKE_APP" 10f82e4)" = "$HIDE_WORD" ] && echo 1 || echo 0)" "智慧生态仍然是隐藏的"
+
+cmd_set hide_ecology 0 >/dev/null
+load_conf
+cp "$TMP/orig_input.so" "$FAKE_APP"
+rm -rf "$TMP/cache"
+apply_all >/dev/null
+chk "$([ "$(read_word "$FAKE_APP" 10f82e4)" = "$ORIG_ECO" ] && echo 1 || echo 0)" "两个开关都关掉后闭包全部还原"
+chk "$([ "$(sha256sum "$FAKE_APP" | cut -d' ' -f1)" != "$HIDE_SHA" ] && echo 1 || echo 0)" "关掉隐藏后产物与「带隐藏」不同"
 
 echo
 if [ "$FAIL" = "0" ]; then echo "模块脚本自检全部通过"; else echo "模块脚本自检存在失败项"; fi

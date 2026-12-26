@@ -22,6 +22,9 @@ DENSE_TILE_VALUE = 55.686
 LAYOUTS = ("slot", "flow")
 PER_ROW_CHOICES = (3, 4, 5)
 
+# 可以隐藏的爱车页卡片（见 plan.HIDE_TARGETS）
+HIDE_CHOICES = ("ecology", "map")
+
 
 @dataclass
 class PatchConfig:
@@ -43,6 +46,8 @@ class PatchConfig:
     row_spacing: float = 8.0            # 按钮之间的间距（原厂 16）
     icon_gap: float = 4.0               # 图标与文字的间隔（原厂 6）
     extra_sites: dict[int, int] = field(default_factory=dict)
+    # 隐藏爱车页卡片：()=都不隐，("ecology",)/("map",)/两者都要
+    hide: tuple[str, ...] = ()
     # --- 输出用 ---
     cross_axis_site: int | None = None  # 可选的列数补丁点，需自行 RE 得到
 
@@ -55,6 +60,10 @@ class PatchConfig:
             raise ValueError("布局只支持 %s，收到 %r" % (LAYOUTS, self.layout))
         if self.dense_cells and not 0 <= self.dense_tile <= 200:
             raise ValueError("dense_tile 不合法: %r" % self.dense_tile)
+        self.hide = tuple(self.hide)
+        for key in self.hide:
+            if key not in HIDE_CHOICES:
+                raise ValueError("隐藏目标只支持 %s，收到 %r" % (HIDE_CHOICES, key))
         self._derive()
 
     # ------------------------------------------------------------------ 推导
@@ -133,6 +142,12 @@ class PatchConfig:
                              % (self.per_row, self.per_row))
         for addr, word in sorted(self.extra_sites.items()):
             lines.append("附加补丁        : 0x%x -> 0x%08x" % (addr, word))
+        if self.hide:
+            from .plan import HIDE_TARGETS  # 延迟导入，避免循环引用
+            lines.append("隐藏卡片        : %s" % "、".join(
+                HIDE_TARGETS[k].label for k in self.hide))
+        else:
+            lines.append("隐藏卡片        : 无（智慧生态 / 地图服务 都显示）")
         return "\n".join(lines)
 
 def profile_name(cfg: PatchConfig) -> str:

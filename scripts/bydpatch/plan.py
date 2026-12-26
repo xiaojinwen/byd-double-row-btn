@@ -11,6 +11,8 @@
 | 0x155b03c   | `_QuickControlCellState` 构造 | field_27 / 每页容量初值（原厂 4）       |
 | 0x1118888   | `_secondScreenHeight`         | 第二屏行数除数（原厂取 field_27）       |
 | 0x1118a08   | `_firstScreenHeight`          | 首屏高度（0x4c 字节，整函数重写）       |
+| 0x10f82e4   | WidgetRegistry 注册闭包        | 隐藏「智慧生态」卡片（整段换成返回 SizedBox）|
+| 0x10f82b8   | WidgetRegistry 注册闭包        | 隐藏「地图服务」卡片（同上）            |
 
 `ANCHORS` 里带 `expect` 的站点在打补丁前会校验原厂指令字，防止补到别的版本上。
 `_firstScreenHeight` 整函数被覆盖，没有可用于校验的原厂字，靠整个文件的 SHA256 兜底。
@@ -105,6 +107,73 @@ ORIGINAL_FIRST_SCREEN_BODY = [
     0xFC453023, 0x1E620864, 0x1E642820, 0xD65F03C0,
 ]
 
+# --------------------------------------------------------------------- 隐藏卡片
+# 爱车页的卡片由 `package:icar/core/widget_registry.dart` 里的 WidgetRegistry 按
+# className 创建：配置里出现哪个 className，`WidgetRegistry::create`（0xf19060）
+# 就从表里取出对应的匿名闭包调用它。所以「不让某张卡片出现」的最短路径是：
+# 把那个闭包整段换掉，让它直接返回 SizedBox.shrink() —— 卡片连 State 都不会创建
+# （也就不会去拉智慧生态的设备列表、不会建地图的 PlatformView）。
+#
+# 返回的那个单例在对象池里：[pp+0x4ef0] = Obj!SizedBox（width/height 都是 null）。
+# 这不是我们发明的语义：`_SmartEcologyCellState::build`（0x1142d1c）在
+# smartEcologyVisibleProvider 为 false 时走的正是
+#   0x1142f90: ldr x0, [x27, #0x4ef0]  ; 之后 LeaveFrame + ret
+# 也就是「官方支持的不可见状态 = 返回这个单例」。
+PP_REG = 27                  # x27 = PP（Dart AOT 对象池基址）
+PP_SIZEDBOX_SHRINK = 0x4EF0  # [pp+0x4ef0] = SizedBox.shrink()
+HIDE_STUB_HEAD = (arm64.ldr_x_imm(0, PP_REG, PP_SIZEDBOX_SHRINK), arm64.RET)
+
+
+@dataclass(frozen=True)
+class HideTarget:
+    """一张可以隐藏的卡片：注册闭包的地址 + 原厂指令字。"""
+
+    key: str
+    label: str
+    widget_type: str
+    addr: int
+    originals: tuple[int, ...]
+
+    @property
+    def size_words(self) -> int:
+        return len(self.originals)
+
+    @property
+    def words(self) -> list[int]:
+        """整段换成「取池里的 SizedBox.shrink() 然后 ret」，其余补 NOP。"""
+        stub = list(HIDE_STUB_HEAD)
+        return stub + [arm64.NOP] * (self.size_words - len(stub))
+
+
+HIDE_TARGETS: dict[str, HideTarget] = {
+    # IcardWidgeSmartEcologyCell → SmartEcologyCell()          6 条指令
+    "ecology": HideTarget(
+        key="ecology",
+        label="智慧生态",
+        widget_type="IcardWidgeSmartEcologyCell",
+        addr=0x10F82E4,
+        originals=(0xA9BF79FD, 0xAA0F03FD, 0x94000004, 0xAA1D03EF, 0xA8C179FD, 0xD65F03C0),
+    ),
+    # IcardWidgeMapServiceCell → MapServiceIcarWidget(config)  8 条指令
+    "map": HideTarget(
+        key="map",
+        label="地图服务",
+        widget_type="IcardWidgeMapServiceCell",
+        addr=0x10F82B8,
+        originals=(0xA9BF79FD, 0xAA0F03FD, 0x94000006, 0xF9400BA1,
+                   0xB800B001, 0xAA1D03EF, 0xA8C179FD, 0xD65F03C0),
+    ),
+}
+
+HIDE_KEYS = tuple(HIDE_TARGETS)
+
+
+def hide_profile_name(key: str) -> str:
+    """模块里隐藏功能的 profile 文件名，例如 hide-ecology。"""
+    if key not in HIDE_TARGETS:
+        raise ValueError("未知的隐藏目标: %r（可用 %s）" % (key, ", ".join(HIDE_KEYS)))
+    return "hide-" + key
+
 
 @dataclass
 class PatchSite:
@@ -182,6 +251,23 @@ def first_screen_height_body(cfg: PatchConfig) -> list[int]:
 
 
 # --------------------------------------------------------------------- 计划
+def build_hide_plan(keys) -> PatchPlan:
+    """只含「隐藏卡片」补丁点的计划（独立 profile 用，不含布局补丁）。"""
+    plan = PatchPlan()
+    for key in keys:
+        if key not in HIDE_TARGETS:
+            raise ValueError("未知的隐藏目标: %r（可用 %s）" % (key, ", ".join(HIDE_KEYS)))
+        tgt = HIDE_TARGETS[key]
+        plan.add(PatchSite(
+            name="隐藏卡片: %s（%s）" % (tgt.label, tgt.widget_type),
+            addr=tgt.addr,
+            words=tgt.words,
+            expect=list(tgt.originals),
+            note="返回 [pp+0x%x] SizedBox.shrink()" % PP_SIZEDBOX_SHRINK,
+        ))
+    return plan
+
+
 def build_plan(cfg: PatchConfig) -> PatchPlan:
     plan = PatchPlan(cfg=cfg)
 
@@ -298,6 +384,11 @@ def build_plan(cfg: PatchConfig) -> PatchPlan:
             optional=True,
         ))
 
+    # 可选：隐藏爱车页卡片 —— 把 WidgetRegistry 里那两个注册闭包换成
+    # 「返回 SizedBox.shrink()」，卡片不再被实例化。
+    for site in build_hide_plan(getattr(cfg, "hide", ())).sites:
+        plan.add(site)
+
     # 重叠检查：任何两个站点不能落在同一批字节上
     seen: dict[int, str] = {}
     for site in plan.sites:
@@ -351,5 +442,14 @@ def build_revert_plan() -> PatchPlan:
         plan.add(PatchSite(
             name="还原 dense: %s 取值" % desc, addr=ldr_addr,
             words=[old_ldr], note="原厂 74.0",
+        ))
+
+    # 隐藏卡片：两个注册闭包整段写回原厂指令（含被 NOP 填掉的那几条）
+    for tgt in HIDE_TARGETS.values():
+        plan.add(PatchSite(
+            name="还原 隐藏卡片: %s（%s）" % (tgt.label, tgt.widget_type),
+            addr=tgt.addr,
+            words=list(tgt.originals),
+            note="原厂注册闭包",
         ))
     return plan

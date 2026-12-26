@@ -54,8 +54,13 @@ def check() -> list[str]:
             problems.append("缺少文件: %s" % rel)
     profiles = sorted((MODULE_DIR / "profiles").glob("*.txt"))
     patch_profiles = [p for p in profiles if not p.name.startswith("revert")]
-    plain = [p for p in patch_profiles if not p.name.endswith("-dense.txt")]
+    hide = [p for p in patch_profiles if p.name.startswith("hide-")]
+    plain = [p for p in patch_profiles
+             if not p.name.startswith("hide-") and not p.name.endswith("-dense.txt")]
     dense = [p for p in patch_profiles if p.name.endswith("-dense.txt")]
+    if len(hide) != 2:
+        problems.append("隐藏卡片 profile 应为 2（hide-ecology / hide-map），实际 %d"
+                        "（先跑 scripts/gen_profiles.py）" % len(hide))
     if len(plain) != 18:
         problems.append("普通档位 profile 应为 18（3 每排 × 2 布局 × 3 排数），实际 %d"
                         "（先跑 scripts/gen_profiles.py）" % len(plain))

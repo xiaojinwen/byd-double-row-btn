@@ -47,6 +47,8 @@
     border-color: var(--accent); color: #fff;
   }
   .seg button.on small { color: rgba(255,255,255,.82); }
+  /* 同一张卡片里连着两组开关时，给第二个标题留点间距 */
+  .seg + .label { margin-top: 14px; }
   .row { display: flex; justify-content: space-between; align-items: center; padding: 7px 0; }
   .row + .row { border-top: 1px dashed var(--line); }
   .row .k { color: var(--dim); font-size: 13px; }
@@ -97,6 +99,19 @@
     </div>
   </div>
 
+  <div class="card">
+    <div class="label">爱车页卡片（关闭后这两块不再显示）</div>
+    <div class="label">智慧生态</div>
+    <div class="seg" id="hideEcoSeg">
+      <button data-v="0">显示<small>保持原样</small></button>
+      <button data-v="1">隐藏<small>移除卡片</small></button>
+    </div>
+    <div class="label">地图服务</div>
+    <div class="seg" id="hideMapSeg">
+      <button data-v="0">显示<small>保持原样</small></button>
+      <button data-v="1">隐藏<small>移除卡片</small></button>
+    </div>
+  </div>
 
 
   <div class="card" id="statusCard">
@@ -120,12 +135,12 @@
 <script>
 (function () {
   // 出问题时先看这一行的版本号，再看「执行接口 / 最近命令」两行
-  var UI_BUILD = "v1.10";           // 设置页自身版本
+  var UI_BUILD = "v1.11";           // 设置页自身版本
   var modVer = "…";                 // 模块版本，启动后从 settings.sh version 动态读
   var MODDIR = "/data/adb/modules/bydrow2_919";
   var PKG = "com.byd.aeri.caranywhere";
   var SHELL = "/system/bin/sh";
-  var state = { per_row: "4", rows: "2" };
+  var state = { per_row: "4", rows: "2", hide_eco: "0", hide_map: "0" };
 
   var bridge = null;      // window.ksu / ap / mmrl
   var chosen = null;      // 探测出来的调用形状
@@ -327,14 +342,23 @@
   }
 
   function renderState(kv) {
-    $("curSetting").textContent = "每排 " + kv.PER_ROW + " 个 / " + kv.ROWS + " 排";
+    var hidden = [];
+    if (kv.HIDE_ECO === "1") hidden.push("智慧生态");
+    if (kv.HIDE_MAP === "1") hidden.push("地图服务");
+    $("curSetting").textContent = "每排 " + kv.PER_ROW + " 个 / " + kv.ROWS + " 排" +
+      (hidden.length ? " / 已隐藏：" + hidden.join("、") : "");
     $("curProfile").textContent = kv.PROFILE || "—";
     if (kv.MODDIR && kv.MODDIR !== MODDIR) MODDIR = kv.MODDIR;
     $("curModDir").textContent = MODDIR;
     $("curApi").textContent = apiText();
     state.per_row = kv.PER_ROW; state.rows = kv.ROWS;
+    // 新键缺省一律当 0（显示），老版本 settings.sh 不输出也不会把界面点错
+    state.hide_eco = kv.HIDE_ECO === "1" ? "1" : "0";
+    state.hide_map = kv.HIDE_MAP === "1" ? "1" : "0";
     mark("perRowSeg", state.per_row);
     mark("rowsSeg", state.rows);
+    mark("hideEcoSeg", state.hide_eco);
+    mark("hideMapSeg", state.hide_map);
   }
 
   function refreshStatus() {
@@ -436,6 +460,8 @@
     btn.textContent = "写入中…";
     shRun(["set", "per_row", state.per_row], 15000)
       .then(function () { return shRun(["set", "rows", state.rows], 15000); })
+      .then(function () { return shRun(["set", "hide_ecology", state.hide_eco], 15000); })
+      .then(function () { return shRun(["set", "hide_map", state.hide_map], 15000); })
 
       .then(function () {
         btn.textContent = "打补丁中…";
@@ -474,6 +500,8 @@
   bridge = pickBridge();
   bindSeg("perRowSeg", "per_row");
   bindSeg("rowsSeg", "rows");
+  bindSeg("hideEcoSeg", "hide_eco");
+  bindSeg("hideMapSeg", "hide_map");
 
   $("applyBtn").addEventListener("click", apply);
   $("restartBtn").addEventListener("click", restartApp);

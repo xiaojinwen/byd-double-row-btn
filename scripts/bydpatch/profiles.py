@@ -26,19 +26,36 @@ def word_bytes(word: int) -> bytes:
     return struct.pack("<I", word & 0xFFFFFFFF)
 
 
+def _render(plan: PatchPlan, header: list[str]) -> str:
+    lines = list(header)
+    for site in plan.sites:
+        lines.append("# %s @ 0x%x" % (site.name, site.addr))
+        for i, word in enumerate(site.words):
+            lines.append("%x:%08x" % (site.addr + 4 * i, word))
+    return "\n".join(lines) + "\n"
+
+
 def render_profile(plan: PatchPlan, cfg: PatchConfig) -> str:
-    lines = [
+    header = [
         "# byd-double-row-btn patch profile（模块运行期用 dd 按字写回）",
         "# per_row=%d rows=%d layout=%s dense=%d" % (cfg.per_row, cfg.rows, cfg.layout, int(cfg.dense)),
         "# row_length=%d page_count=%d second_divisor=%d tile_height=%.6f cross_axis=%d"
         % (cfg.row_length, cfg.page_count, cfg.second_divisor, cfg.tile_height, cfg.cross_axis),
         "# words=%d bytes=%d" % (sum(1 for _ in plan.iter_words()), plan.replaced_bytes),
     ]
-    for site in plan.sites:
-        lines.append("# %s @ 0x%x" % (site.name, site.addr))
-        for i, word in enumerate(site.words):
-            lines.append("%x:%08x" % (site.addr + 4 * i, word))
-    return "\n".join(lines) + "\n"
+    return _render(plan, header)
+
+
+def render_hide_profile(plan: PatchPlan, key: str, label: str) -> str:
+    """隐藏功能单独一份 profile：和布局 profile 地址不重叠，能独立开关。"""
+    header = [
+        "# 隐藏爱车页卡片：%s（%s）" % (label, key),
+        "# 作用：把 WidgetRegistry 里对应 className 的注册闭包换成",
+        "#       ldr x0, [x27, #0x4ef0]（= SizedBox.shrink() 单例）+ ret",
+        "# 与布局 profile 互不影响，开机时先写布局、再叠这一份",
+        "# words=%d bytes=%d" % (sum(1 for _ in plan.iter_words()), plan.replaced_bytes),
+    ]
+    return _render(plan, header)
 
 
 def render_revert(plan: PatchPlan) -> str:

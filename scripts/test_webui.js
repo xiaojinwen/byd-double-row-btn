@@ -32,6 +32,7 @@ const MODDIR = "/data/adb/modules/bydrow2_919";
 const OK_STDOUT =
   "PER_ROW=4\nROWS=2\nLAYOUT=slot\n" +
   "DENSE=0\n" +
+  "HIDE_ECO=1\nHIDE_MAP=0\n" +
   "PROFILE=" + MODDIR + "/profiles/per-row4-slot-2r.txt\n" +
   "MODDIR=" + MODDIR + "\n";
 const STATUS_STDOUT = "目标  : /data/app/lib/arm64/libapp.so\n  状态     : 原版（未打补丁）\n";
@@ -80,17 +81,47 @@ function javaException(what) {
   return e;
 }
 
+/** 每个 seg 里按钮的 data-v 值，照 index.html 里的真实结构写 */
+const SEG_BUTTONS = {
+  perRowSeg: ["3", "4", "5"],
+  rowsSeg: ["1", "2", "3"],
+  hideEcoSeg: ["0", "1"],
+  hideMapSeg: ["0", "1"],
+};
+
 function makeDom() {
   const els = {};
+  const mkBtn = (v) => {
+    const classes = new Set();
+    const btn = {
+      tagName: "BUTTON",
+      textContent: "",
+      dataset: { v },
+      classList: {
+        add: (c) => classes.add(c),
+        remove: (c) => classes.delete(c),
+        toggle: (c, on) => (on ? classes.add(c) : classes.delete(c)),
+        contains: (c) => classes.has(c),
+      },
+      listeners: {},
+      // 点击链路：页面用 ev.target.closest("button") 取按钮
+      closest(sel) {
+        return sel === "button" ? btn : null;
+      },
+    };
+    return btn;
+  };
   const mk = (id) => {
     const classes = new Set();
-    return {
+    const el = {
       id,
       textContent: "",
       innerHTML: "",
       disabled: false,
       dataset: {},
       listeners: {},
+      // 让 mark()/bindSeg() 有真按钮可点；不在 SEG_BUTTONS 里的元素照旧是空数组
+      buttons: (SEG_BUTTONS[id] || []).map(mkBtn),
       classList: {
         add: (c) => classes.add(c),
         remove: (c) => classes.delete(c),
@@ -100,13 +131,14 @@ function makeDom() {
       addEventListener(t, fn) {
         (this.listeners[t] = this.listeners[t] || []).push(fn);
       },
-      querySelectorAll() {
-        return [];
+      querySelectorAll(sel) {
+        return sel === "button" ? el.buttons.slice() : [];
       },
       closest() {
         return null;
       },
     };
+    return el;
   };
   return {
     els,
@@ -115,6 +147,28 @@ function makeDom() {
       return els[id];
     },
   };
+}
+
+/** 取某组开关里 data-v 为 v 的按钮（DOM 里没有就返回 null） */
+function segButton(dom, id, v) {
+  const el = dom.els[id];
+  if (!el || !el.buttons) return null;
+  return el.buttons.find((b) => b.dataset.v === v) || null;
+}
+
+/** 该按钮是否处于 on（选中）状态 */
+function isOn(dom, id, v) {
+  const b = segButton(dom, id, v);
+  return !!(b && b.classList.contains("on"));
+}
+
+/** 模拟点击某组开关里的一个按钮 */
+function clickSeg(dom, id, v) {
+  const el = dom.els[id];
+  const b = segButton(dom, id, v);
+  if (!el || !b) return false;
+  (el.listeners.click || []).forEach((fn) => fn({ target: b }));
+  return true;
 }
 
 function loadPage(ksu, delayInjectMs) {
@@ -306,7 +360,7 @@ async function main() {
     check(String(dom.els.footerHint.innerHTML || "").indexOf("settings.sh") >= 0, "给出终端兜底命令");
     check(String(dom.els.curApi.textContent || "").indexOf("未检测到") >= 0, "接口那行标注未检测到");
     var tag = String(dom.els.buildTag.textContent || "");
-    check(tag.indexOf("设置页 v1.10") >= 0, "页面带自身版本标记（" + tag + "）");
+    check(tag.indexOf("设置页 v1.11") >= 0, "页面带自身版本标记（" + tag + "）");
   }
 
   // ---------------------------------------------------------------- 8. 晚注入
@@ -321,6 +375,47 @@ async function main() {
       "轮询到后注入的接口并读出来（" + dom.els.curSetting.textContent + "）");
     var tag8 = String(dom.els.buildTag.textContent || "");
     check(tag8.indexOf("v9.9.9-test") >= 0, "模块版本动态读取（" + tag8 + "）");
+  }
+
+  // ---------------------------------------------------------------- 9. 卡片隐藏开关
+  {
+    console.log("\n[9] 爱车页卡片隐藏开关（get 读取 + 点击写入）");
+    const calls = [];
+    const ksu = {
+      exec(cmd, opts, cb) {
+        calls.push(cmd);
+        const r = respond(cmd);
+        setTimeout(() => ksu.__win[cb](r.errno, r.stdout, r.stderr), 3);
+        return 1;
+      },
+    };
+    const { dom, holder } = loadPage(ksu);
+    ksu.__win = holder;
+    await wait(700);
+    // get 输出里 HIDE_ECO=1 / HIDE_MAP=0，按它回显
+    check(isOn(dom, "hideEcoSeg", "1"), "「智慧生态」data-v=1 按 HIDE_ECO=1 点亮");
+    check(!isOn(dom, "hideEcoSeg", "0"), "「智慧生态」data-v=0 未点亮");
+    check(isOn(dom, "hideMapSeg", "0"), "「地图服务」data-v=0 按 HIDE_MAP=0 点亮");
+    check(!isOn(dom, "hideMapSeg", "1"), "「地图服务」data-v=1 未点亮");
+    const cur = String(dom.els.curSetting.textContent || "");
+    check(cur.indexOf("已隐藏：智慧生态") >= 0, "当前设置里标出已隐藏项（" + cur + "）");
+    check(cur.indexOf("地图服务") < 0, "只隐藏一项时不显示其它项（" + cur + "）");
+
+    // 点「隐藏」地图服务，再保存
+    check(clickSeg(dom, "hideMapSeg", "1"), "点到了「地图服务」的隐藏按钮");
+    check(isOn(dom, "hideMapSeg", "1") && !isOn(dom, "hideMapSeg", "0"),
+      "点击后 seg 选中态跟着切");
+    calls.length = 0;
+    dom.els.applyBtn.listeners.click[0]();
+    await wait(600);
+    const tk = calls.map((c) => tokens(c));
+    const iEco = tk.findIndex((t) => t.includes("set") && t.includes("hide_ecology"));
+    const iMap = tk.findIndex((t) => t.includes("set") && t.includes("hide_map"));
+    const iApply = tk.findIndex((t) => t.includes("apply"));
+    check(iEco >= 0 && tk[iEco][tk[iEco].length - 1] === "1", "调用了 set hide_ecology 1");
+    check(iMap >= 0 && tk[iMap][tk[iMap].length - 1] === "1", "调用了 set hide_map 1");
+    check(iEco >= 0 && iMap >= 0 && iApply >= 0 && iEco < iApply && iMap < iApply,
+      "两条 set 都在 apply 之前（" + [iEco, iMap, iApply].join(" < ") + "）");
   }
 
   console.log("\n" + "=".repeat(60));

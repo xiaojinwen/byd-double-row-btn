@@ -1,0 +1,14 @@
+# 隐藏爱车页卡片：地图服务（map）
+# 作用：把 WidgetRegistry 里对应 className 的注册闭包换成
+#       ldr x0, [x27, #0x4ef0]（= SizedBox.shrink() 单例）+ ret
+# 与布局 profile 互不影响，开机时先写布局、再叠这一份
+# words=8 bytes=32
+# 隐藏卡片: 地图服务（IcardWidgeMapServiceCell） @ 0x10f82b8
+10f82b8:f9677b60
+10f82bc:d65f03c0
+10f82c0:d503201f
+10f82c4:d503201f
+10f82c8:d503201f
+10f82cc:d503201f
+10f82d0:d503201f
+10f82d4:d503201f

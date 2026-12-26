@@ -15,6 +15,9 @@
     # 不读原版 .so，只生成模块用的 profile
     python3 build_patch.py --print-profile --per-row 5 --layout slot
 
+    # 顺便把爱车页的「智慧生态」「地图服务」两张卡片隐藏掉
+    python3 build_patch.py in.so out.so --per-row 4 --hide ecology,map
+
     # 打印「还原成原版」的 profile
     python3 build_patch.py --print-revert
 
@@ -40,8 +43,32 @@ from bydpatch import (  # noqa: E402
     report,
     sha256,
 )
-from bydpatch.config import LAYOUTS, PER_ROW_CHOICES  # noqa: E402
+from bydpatch.config import HIDE_CHOICES, LAYOUTS, PER_ROW_CHOICES  # noqa: E402
 from bydpatch.plan import build_plan  # noqa: E402
+
+
+def parse_hide(spec: str | None) -> tuple[str, ...]:
+    """--hide ecology,map / ecology / map / both / none → ("ecology", "map")"""
+    if not spec:
+        return ()
+    raw = spec.strip().lower()
+    if raw in ("none", "0", "off"):
+        return ()
+    if raw in ("both", "all", "1"):
+        return HIDE_CHOICES
+    keys: list[str] = []
+    for part in raw.replace(" ", ",").split(","):
+        part = part.strip()
+        if not part:
+            continue
+        alias = {"智慧生态": "ecology", "生态": "ecology", "地图": "map",
+                 "地图服务": "map"}.get(part, part)
+        if alias not in HIDE_CHOICES:
+            raise SystemExit("--hide 只支持 %s（或 both/none），收到 %r"
+                             % ("/".join(HIDE_CHOICES), part))
+        if alias not in keys:
+            keys.append(alias)
+    return tuple(keys)
 
 
 def make_config(args: argparse.Namespace) -> PatchConfig:
@@ -69,6 +96,7 @@ def make_config(args: argparse.Namespace) -> PatchConfig:
         row_spacing=args.row_spacing,
         icon_gap=args.icon_gap,
         extra_sites=extra,
+        hide=parse_hide(args.hide),
     )
 
 
@@ -106,6 +134,8 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--icon-gap", type=float, default=4.0, help="图标与文字间隔，原厂 6")
     p.add_argument("--extra-site", action="append", metavar="ADDR=WORD",
                    help="附加补丁点，可重复：--extra-site 0x1a2b3c=0xd2800084")
+    p.add_argument("--hide", default=None, metavar="ecology,map",
+                   help="隐藏爱车页卡片：ecology=智慧生态 / map=地图服务 / both / none（默认 none）")
     # 输出控制
     p.add_argument("--profile-out", default=None, help="把 profile 文本写到这个路径")
     p.add_argument("--print-profile", action="store_true", help="只打印 profile 到 stdout")

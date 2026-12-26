@@ -20,9 +20,18 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from bydpatch import arm64, profiles  # noqa: E402
-from bydpatch.config import PatchConfig  # noqa: E402
+from bydpatch.config import PER_ROW_CHOICES, PatchConfig  # noqa: E402
 from bydpatch.patcher import EXPECTED_SIZE, V13_PATCHED_SHA256  # noqa: E402
-from bydpatch.plan import FIRST_SCREEN_FN_OFFSET, FIRST_SCREEN_FN_WORDS, build_plan  # noqa: E402
+from bydpatch.plan import (  # noqa: E402
+    FIRST_SCREEN_FN_OFFSET,
+    FIRST_SCREEN_FN_WORDS,
+    HIDE_KEYS,
+    HIDE_TARGETS,
+    PP_SIZEDBOX_SHRINK,
+    build_hide_plan,
+    build_plan,
+    build_revert_plan,
+)
 
 FAILS: list[str] = []
 CHECKS = 0
@@ -111,6 +120,10 @@ def make_fixture() -> bytearray:
                      *[0xDEADBEEF] * 12)  # 原函数体内容未知，随便填
     for addr, word in ANCHOR_WORDS.items():
         struct.pack_into("<I", data, addr, word)
+    # 隐藏卡片：注册闭包的原厂指令也必须是真的，否则「打补丁 → 还原」的往返
+    # 会因为 fixture 里是垃圾字节而对不上。
+    for tgt in HIDE_TARGETS.values():
+        struct.pack_into("<%dI" % tgt.size_words, data, tgt.addr, *tgt.originals)
     return data
 
 
@@ -239,6 +252,91 @@ def test_dense_cells() -> None:
     check(abs(DENSE_TILE_VALUE / BASE_TILE_HEIGHT - 0.7524) < 1e-3, "dense 比值约 0.752")
 
 
+# --------------------------------------------------------------- 4c. 隐藏卡片
+def test_hide_cards() -> None:
+    section("隐藏爱车页卡片（智慧生态 / 地图服务）")
+    eq(PP_SIZEDBOX_SHRINK, 0x4EF0, "[pp+0x4ef0] = SizedBox.shrink() 单例")
+
+    # 指令编码：ldr x0, [x27, #0x4ef0] = 0xF9677B60（capstone 核对过）
+    ldr = arm64.ldr_x_imm(0, 27, 0x4EF0)
+    eq(ldr, 0xF9677B60, "ldr x0,[x27,#0x4ef0] 编码")
+    eq((ldr >> 10) & 0xFFF, 0x4EF0 // 8, "ldr 的 imm12 = 0x4ef0/8")
+    eq((ldr >> 5) & 0x1F, 27, "ldr 的 Rn = x27（PP）")
+    try:
+        arm64.ldr_x_imm(0, 27, 0x4EF1)
+        check(False, "未对齐的 LDR X 偏移应该报错")
+    except ValueError:
+        check(True, "")
+
+    plan = build_hide_plan(HIDE_KEYS)
+    by_addr = {s.addr: s for s in plan.sites}
+    eq(len(by_addr), len(HIDE_KEYS), "两个隐藏目标各一个补丁点")
+
+    for key in HIDE_KEYS:
+        tgt = HIDE_TARGETS[key]
+        site = by_addr[tgt.addr]
+        # 长度必须和原厂闭包一致：整段覆盖，不留半条指令
+        eq(len(site.words), tgt.size_words, "%s 补丁长度 = 原厂闭包长度" % tgt.label)
+        eq(site.words[0], ldr, "%s 第一条 = 取 SizedBox.shrink()" % tgt.label)
+        eq(site.words[1], arm64.RET, "%s 第二条 = ret" % tgt.label)
+        eq(site.words[2:], [arm64.NOP] * (tgt.size_words - 2), "%s 其余补 NOP" % tgt.label)
+        # 原厂指令字必须是「LDP/STP fp,lr + ret 收尾」的闭包，防止锚点写错
+        eq(site.expect, list(tgt.originals), "%s expect = 原厂指令字" % tgt.label)
+        eq(tgt.originals[0], 0xA9BF79FD, "%s 原厂首条 = stp fp,lr,[sp,#-0x10]!" % tgt.label)
+        eq(tgt.originals[-1], arm64.RET, "%s 原厂末条 = ret" % tgt.label)
+        print("  %-6s 0x%08x  %d 条 -> %s ..."
+              % (key, tgt.addr, tgt.size_words,
+                 " ".join("%08x" % w for w in site.words[:2])))
+
+    # 打补丁 → 还原 的往返必须逐字节回到原样
+    fixture = make_fixture()
+    patched = profiles.apply_text(bytearray(fixture), profiles.render_hide_profile(
+        plan, "map", HIDE_TARGETS["map"].label))
+    for tgt in HIDE_TARGETS.values():
+        got = struct.unpack_from("<I", patched, tgt.addr)[0]
+        eq(got, ldr, "%s 落地成 0xf9677b60" % tgt.label)
+    # 还原计划里还有别的站点（首屏高度、0x2ae9b0 的历史清理…），fixture 在那几处
+    # 本来就是垃圾字节，所以只比「这两个闭包所在的字节区间」。
+    reverted = profiles.apply_text(bytearray(patched), profiles.render_revert(build_revert_plan()))
+    for tgt in HIDE_TARGETS.values():
+        span = slice(tgt.addr, tgt.addr + 4 * tgt.size_words)
+        check(reverted[span] == fixture[span],
+              "还原 profile 把 %s 的闭包退成原厂字节" % tgt.label)
+
+    # 还原计划必须覆盖这两个闭包的每一条原厂指令
+    revert = {s.addr: s.words for s in build_revert_plan().sites}
+    for tgt in HIDE_TARGETS.values():
+        eq(revert.get(tgt.addr), list(tgt.originals), "还原计划覆盖 %s" % tgt.label)
+
+    # 和布局补丁点绝对不能重叠（否则叠加时会互相覆盖）
+    layout_addrs: set[int] = set()
+    for per_row in PER_ROW_CHOICES:
+        for layout in ("slot", "flow"):
+            for dense in (False, True):
+                cfg = PatchConfig(per_row=per_row, rows=2, layout=layout, dense_cells=dense)
+                for site in build_plan(cfg).sites:
+                    layout_addrs.update(site.addr + 4 * i for i in range(site.size_words))
+    for tgt in HIDE_TARGETS.values():
+        overlap = [a for a in range(tgt.addr, tgt.addr + 4 * tgt.size_words)
+                   if a in layout_addrs]
+        eq(overlap, [], "%s 与布局补丁点不重叠" % tgt.label)
+
+    # build_plan 能把隐藏点叠进同一份计划（build_patch.py --hide 走这条路）
+    combined = build_plan(PatchConfig(per_row=4, rows=2, layout="slot", hide=("ecology",)))
+    eq(len([s for s in combined.sites if s.addr == HIDE_TARGETS["ecology"].addr]), 1,
+       "build_plan 里带上智慧生态的隐藏点")
+    eq(len([s for s in combined.sites if s.addr == HIDE_TARGETS["map"].addr]), 0,
+       "没要求时不动地图服务")
+
+    # 参数校验
+    try:
+        PatchConfig(hide=("banner",))
+        check(False, "未知隐藏目标应该报错")
+    except ValueError:
+        check(True, "")
+    eq(PatchConfig(hide=("map",)).hide, ("map",), "hide 参数被规范化成 tuple")
+
+
 # --------------------------------------------------------------- 5. 边界
 def test_edges() -> None:
     section("边界与错误处理")
@@ -287,6 +385,7 @@ def main() -> int:
     test_combinations()
     test_v13_regression()
     test_dense_cells()
+    test_hide_cards()
     test_edges()
     print("\n" + "=" * 60)
     if FAILS:

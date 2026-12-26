@@ -1,6 +1,6 @@
 id=bydrow2_919
 name=比亚迪车控双排 (9.19.0)
-version=v1.24-919
-versionCode=25
+version=v1.25-919
+versionCode=26
 author=xiaojw
-description=爱车页车控按钮双排显示，每排可设 3/4/5 个，5 个时可开启 cell 尺寸缩小。设置页可随时切换，支持 Magisk / KernelSU / APatch。
+description=爱车页车控按钮双排显示，每排可设 3/4/5 个，5 个时可开启 cell 尺寸缩小；可选隐藏「智慧生态」「地图服务」两张卡片。设置页可随时切换，支持 Magisk / KernelSU / APatch。

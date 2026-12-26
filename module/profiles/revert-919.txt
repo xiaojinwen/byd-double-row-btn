@@ -1,6 +1,6 @@
 # revert profile：把 BYD App 9.19.0 的 libapp.so 还原成原版
 # 用途：切档位时先把文件退回原厂字节、卸载时还原、以及 v1.3 迁移
-# words=40 bytes=160
+# words=54 bytes=216
 1111164:f8427064
 158652c:d2800062
 158654c:d28000c2
@@ -41,3 +41,17 @@
 1141ef8:fd47f222
 1141f50:9140df71
 1141f54:fd47f221
+10f82e4:a9bf79fd
+10f82e8:aa0f03fd
+10f82ec:94000004
+10f82f0:aa1d03ef
+10f82f4:a8c179fd
+10f82f8:d65f03c0
+10f82b8:a9bf79fd
+10f82bc:aa0f03fd
+10f82c0:94000006
+10f82c4:f9400ba1
+10f82c8:b800b001
+10f82cc:aa1d03ef
+10f82d0:a8c179fd
+10f82d4:d65f03c0

@@ -8,6 +8,7 @@
 - 每排 3 / 4 / 5 个按钮，设置页随时切换，不用重刷模块；
 - **占位布局**：每个按钮的槽位是固定的，关掉或移走其中一个，其余按钮不会顶上来、不会挤位；
 - 5 个的时候按钮宽高自动缩到原厂的 80%（否则一行放不下），3 个和 4 个保持原厂宽高。
+- **可选隐藏卡片**（v1.25）：爱车页的「智慧生态」「地图服务」两张卡片可以整块关掉——补丁打在 `WidgetRegistry` 上，卡片连 `State` 都不会被创建。
 
 | 每排 | 按钮宽度 | 按钮高度 | 每页容量 |
 | --- | --- | --- | --- |
@@ -36,6 +37,17 @@ sh /data/adb/modules/bydrow2_919/settings.sh reset
 
 设置项：`per_row` = `3|4|5`，`rows` = `1|2|3`（默认 2 排），`layout` = `slot`（占位，默认）或 `flow`（顺排）。
 
+隐藏爱车页那两张卡片（`1` = 隐藏，`0` = 显示，默认 `0`）：
+
+```sh
+sh /data/adb/modules/bydrow2_919/settings.sh set hide_ecology 1
+sh /data/adb/modules/bydrow2_919/settings.sh set hide_map 1
+sh /data/adb/modules/bydrow2_919/settings.sh apply
+am force-stop com.byd.aeri.caranywhere
+```
+
+对应设置页里的「智慧生态」「地图服务」两个开关，各自可选「显示 / 隐藏」。
+
 ## 原理
 
 爱车页由 Flutter 渲染，车控按钮逻辑在 `lib/arm64-v8a/libapp.so`（Dart AOT 机器码）中。补丁通过改写 ARM64 机器码实现。v1.3 把这些常量全部写死成 4，现在每个常量都由 `--per-row` 推导出来：
@@ -55,9 +67,28 @@ sh /data/adb/modules/bydrow2_919/settings.sh reset
 目标文件：BYD App 9.19.0 `libapp.so`，大小 25887664 字节，
 SHA256 `71b1c11804c323a0977148946432c7467ceaa003b47083e3a805dce65d8c9129`。
 
+### 隐藏两张卡片（v1.25）
+
+「智慧生态」和「地图服务」这两张卡片不是硬编码的：`package:icar/core/widget_registry.dart` 里的
+`WidgetRegistry` 维护 `Map<String, (...) => Widget>`，配置里出现哪个 `className`，`WidgetRegistry::create`
+（`0xf19060`）就去表里取对应闭包调用。所以补的不是各自的 `build()`，而是表里那两个闭包：
+
+| 地址 | className | 原厂长度 | 改后 |
+| --- | --- | --- | --- |
+| `0x10f82e4` | `IcardWidgeSmartEcologyCell` | 6 条 / 0x18 字节 | `ldr x0,[x27,#0x4ef0]` + `ret` + 4×NOP |
+| `0x10f82b8` | `IcardWidgeMapServiceCell` | 8 条 / 0x20 字节 | `ldr x0,[x27,#0x4ef0]` + `ret` + 6×NOP |
+
+也就是让「构造函数」直接返回对象池里的 `Obj!SizedBox` 单例（宽高都是 null，等于 `SizedBox.shrink()`）。
+这不是新语义：原厂 `_SmartEcologyCellState::build` 在 `smartEcologyVisibleProvider` 为 `false` 时走的就是
+`0x1142f90: ldr x0,[x27,#0x4ef0]` 之后 `ret`。从 registry 这一层切的好处是连 `State` 都不创建——
+地图服务的 `PlatformView` 和智慧生态的接口请求一起省掉。
+
+完整过程（定位、原厂指令字表、为什么不动 `build()`、布局影响、还原、验证到哪一步）见
+[docs/RE-hide-cards.md](docs/RE-hide-cards.md)。
+
 ## 模块里为什么没有 libapp.so
 
-一次补丁只改 25 条指令（100 字节）。如果按档位各带一份 25MB 的 `libapp_patched.so`，3 档 × 2 种布局就是 150MB，模块包根本装不下。所以模块里放的是**逐字 profile**（每个不到 1KB 的 `地址:指令字` 文本），开机时用 `dd` 按字写回：
+一次布局补丁只改 25 条指令（100 字节），开了隐藏再另加 6 / 8 条。如果按档位各带一份 25MB 的 `libapp_patched.so`，3 档 × 2 种布局就是 150MB，模块包根本装不下。所以模块里放的是**逐字 profile**（每个不到 1KB 的 `地址:指令字` 文本），开机时用 `dd` 按字写回：
 
 ```
 module/profiles/per-row5-slot-2r.txt     # 每排 5 个 + 占位 + 双排
@@ -210,6 +241,7 @@ adb pull /data/app/.../base.apk BYD-9.19.0.apk
 | 第一次装 / 换档位 | 真正写文件：构建 25MB 缓存 + 写 25 条指令 + 复制到 App 目录 |
 | 之后每次开机 | 比对 `档位 + 大小 + mtime`（`applied.state`），一致就跳过，**不读文件、不算哈希、不复制** |
 | 档位变了 | 大小/mtime 可能没变，但档位对不上 → 掉回 SHA256 校验 → 重新打补丁 |
+| 只切了隐藏开关 | 布局逐字没变，但缓存文件名与 `applied.state` 里记着 hide 开关 + profile 指纹 → 快路径失效，重打一遍 |
 
 日志里看到 `fast skip: unchanged since last apply` 就是走了快路径。
 
@@ -280,10 +312,12 @@ python3 scripts/emu_verify.py    # 用 Unicorn 真实执行补丁后的机器码
 
 ## 模块文件
 
-- `module/module.prop`：模块信息（作者 xiaojw）
-- `module/config.conf`：当前设置（`PER_ROW` / `ROWS` / `LAYOUT`）
+- `module/module.prop`：模块信息（v1.25，作者 xiaojw）
+- `module/config.conf`：当前设置（`PER_ROW` / `ROWS` / `LAYOUT` / `HIDE_ECO` / `HIDE_MAP`）
 - `module/settings.sh`：设置读写 + 打补丁 + 还原的唯一入口（设置页和终端共用）
 - `module/profiles/`：逐字补丁 profile（3/4/5 × 占位/顺排）
+- `module/profiles/hide-ecology.txt`：隐藏「智慧生态」卡片（6 条字，`0x10f82e4` 起）
+- `module/profiles/hide-map.txt`：隐藏「地图服务」卡片（8 条字，`0x10f82b8` 起）
 - `module/post-fs-data.sh`：开机最早阶段按设置打补丁
 - `module/service.sh`：开机后二次确认并导出日志
 - `module/action.sh`：KernelSU 手动执行脚本
@@ -293,6 +327,7 @@ python3 scripts/emu_verify.py    # 用 Unicorn 真实执行补丁后的机器码
 - `scripts/build_patch.py`：补丁生成
 - `scripts/disasm.py`：libapp.so 反汇编/常量检索（需要 `pip install capstone`）
 - `docs/RE-quickcontrol.md`：逆向笔记（已解出的布局语义 + 未解决项）
+- `docs/RE-hide-cards.md`：隐藏「智慧生态 / 地图服务」两卡片的逆向笔记
 - `scripts/gen_profiles.py`：生成模块 profile
 - `scripts/apply_profile.py`：profile 应用的参考实现
 - `scripts/repack_apk.py`：把补丁塞回原版 APK（改版 APK 路线，含页对齐）

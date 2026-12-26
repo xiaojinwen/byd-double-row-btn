@@ -14,7 +14,18 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from bydpatch import PatchConfig, build_plan, build_revert_plan, render_profile, render_revert  # noqa: E402
+from bydpatch import (  # noqa: E402
+    HIDE_KEYS,
+    HIDE_TARGETS,
+    PatchConfig,
+    build_hide_plan,
+    build_plan,
+    build_revert_plan,
+    hide_profile_name,
+    render_hide_profile,
+    render_profile,
+    render_revert,
+)
 from bydpatch.config import LAYOUTS, PER_ROW_CHOICES, profile_name  # noqa: E402
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -68,6 +79,20 @@ def main(argv: list[str] | None = None) -> int:
                     print("%-24s %5d 字节  %3d 条指令  ← cell 尺寸 ×%.2f"
                           % (dname, len(dtext.encode()), dw, dcfg.dense_tile / 74.0))
                     written += 1
+
+    # 隐藏爱车页卡片：单独一份 profile（只含那两条指令的替换），
+    # 和布局 profile 的地址不重叠，所以可以在任意档位上叠加/撤销。
+    for key in HIDE_KEYS:
+        tgt = HIDE_TARGETS[key]
+        hplan = build_hide_plan((key,))
+        name = hide_profile_name(key)
+        text = render_hide_profile(hplan, key, tgt.label)
+        (out_dir / (name + ".txt")).write_bytes(text.encode("utf-8"))
+        words = sum(1 for _ in hplan.iter_words())
+        index_lines.append("%s\t0\t0\t%s\t%d" % (name, key, words))
+        print("%-24s %5d 字节  %3d 条指令  ← 隐藏「%s」（%s）"
+              % (name, len(text.encode()), words, tgt.label, tgt.widget_type))
+        written += 1
 
     (out_dir / "index.tsv").write_bytes(("\n".join(index_lines) + "\n").encode("utf-8"))
     print("\n共写出 %d 个 profile 到 %s" % (written, out_dir))

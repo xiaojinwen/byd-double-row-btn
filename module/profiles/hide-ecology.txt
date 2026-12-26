@@ -1,0 +1,12 @@
+# 隐藏爱车页卡片：智慧生态（ecology）
+# 作用：把 WidgetRegistry 里对应 className 的注册闭包换成
+#       ldr x0, [x27, #0x4ef0]（= SizedBox.shrink() 单例）+ ret
+# 与布局 profile 互不影响，开机时先写布局、再叠这一份
+# words=6 bytes=24
+# 隐藏卡片: 智慧生态（IcardWidgeSmartEcologyCell） @ 0x10f82e4
+10f82e4:f9677b60
+10f82e8:d65f03c0
+10f82ec:d503201f
+10f82f0:d503201f
+10f82f4:d503201f
+10f82f8:d503201f

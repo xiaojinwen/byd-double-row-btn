@@ -101,6 +101,16 @@ def ldr_d_imm(rt: int, rn: int, offset: int) -> int:
     return 0xFD400000 | ((offset // 8) << 10) | ((rn & 0x1F) << 5) | (rt & 0x1F)
 
 
+def ldr_x_imm(rt: int, rn: int, offset: int) -> int:
+    """LDR Xt, [Xn, #offset]（64 位无符号偏移，offset 必须是 8 的倍数）。
+
+    Dart AOT 从对象池取单例就是这个形状：`ldr x0, [x27, #0x4ef0]`（x27 = PP）。
+    """
+    if offset % 8 or not 0 <= offset <= 0x7FFF8:
+        raise ValueError("LDR X 偏移非法: %d" % offset)
+    return 0xF9400000 | ((offset // 8) << 10) | ((rn & 0x1F) << 5) | (rt & 0x1F)
+
+
 def add_imm(rd: int, rn: int, imm: int, shift: int = 0) -> int:
     """ADD Xd, Xn, #imm, LSL #shift（shift 为 0 或 12）。"""
     if shift not in (0, 12) or not 0 <= imm <= 0xFFF:

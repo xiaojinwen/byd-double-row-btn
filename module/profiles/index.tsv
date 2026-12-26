@@ -24,3 +24,5 @@ per-row5-slot-3r	5	3	slot	25
 per-row5-slot-3r-dense	5	3	slot	37
 per-row5-flow-3r	5	3	flow	25
 per-row5-flow-3r-dense	5	3	flow	37
+hide-ecology	0	0	ecology	6
+hide-map	0	0	map	8
